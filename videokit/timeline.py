@@ -66,7 +66,8 @@ def build(board: Storyboard, audio: dict[str, tuple[str, float]], voice: str,
         scenes.append(TimelineScene(
             id=scene.id, layout=scene.layout, start=round(cursor, 2), end=round(cursor + duration, 2),
             audio=path, background="", captions=distribute(split_caption(scene.voiceover), cursor, duration),
-            evidence_ids=scene.evidence_ids,
+            evidence_ids=scene.evidence_ids, keywords=scene.keywords,
+            on_screen=scene.on_screen,
         ))
         cursor += duration
     total = round(cursor, 2)
