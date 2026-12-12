@@ -1,0 +1,175 @@
+{
+  "topic": "天空为什么是蓝色的？从瑞利散射到日落",
+  "evidence": [
+    {
+      "id": "ev_01",
+      "title": "瑞利散射",
+      "url": "https://zh.wikipedia.org/wiki/%E7%91%9E%E5%88%A9%E6%95%A3%E5%B0%84",
+      "site": "zh.wikipedia.org",
+      "quote": "瑞利散射是半径远小于光波长的微粒对光的散射。散射强度与波长的四次方成反比，因此波长较短的蓝光被散射得更强。"
+    },
+    {
+      "id": "ev_02",
+      "title": "天空",
+      "url": "https://zh.wikipedia.org/wiki/%E5%A4%A9%E7%A9%BA",
+      "site": "zh.wikipedia.org",
+      "quote": "白天太阳光穿过大气层时被空气分子散射，蓝光向各个方向散开，进入眼睛的光里蓝光占优势，天空因此呈现蓝色。"
+    },
+    {
+      "id": "ev_03",
+      "title": "日落",
+      "url": "https://zh.wikipedia.org/wiki/%E6%97%A5%E8%90%BD",
+      "site": "zh.wikipedia.org",
+      "quote": "日落时太阳接近地平线，阳光穿过的大气层更厚，蓝光在途中大多被散射掉，剩下的红橙光到达眼睛，天空因此偏暖色。"
+    },
+    {
+      "id": "ev_04",
+      "title": "大气层",
+      "url": "https://zh.wikipedia.org/wiki/%E5%A4%A7%E6%B0%94%E5%B1%82",
+      "site": "zh.wikipedia.org",
+      "quote": "大气层的气体分子极其细小，远小于可见光波长，正是这种尺度让瑞利散射成为低层大气中主导的散射方式。"
+    }
+  ],
+  "scenes": [
+    {
+      "layout": "hook",
+      "voiceover": "天空明明是透明的空气，抬头看却是蓝色，这件事要从光的散射讲起，一步一步拆开。",
+      "on_screen": "天空为什么是蓝色",
+      "keywords": ["散射", "空气"],
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "阳光看起来是白的，其实混着从红到紫的各种波长，蓝光在可见光里波长偏短。",
+      "on_screen": "白光是混色光",
+      "keywords": ["白光是混色", "波长"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "card",
+      "voiceover": "大气里的氮气和氧气分子极其细小，直径大约只有零点几个纳米。",
+      "on_screen": "分子比波长更小",
+      "keywords": ["氮气", "氧气", "纳米级"],
+      "evidence_ids": ["ev_04"]
+    },
+    {
+      "layout": "split",
+      "voiceover": "当颗粒远小于波长时，散射强度大致与波长的四次方成反比，这就是瑞利散射。",
+      "on_screen": "四次方反比",
+      "keywords": ["短波强", "长波弱"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "kinetic",
+      "voiceover": "四百五十纳米的蓝光，比七百纳米的红光波长更短，散射强度高出好几倍。",
+      "on_screen": "蓝光更强",
+      "keywords": ["蓝光", "更强", "四次方"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "immersive",
+      "voiceover": "被散射的蓝光并不是只朝太阳方向走，而是向四面八方均匀散开。",
+      "on_screen": "向四面八方散开",
+      "keywords": ["各向散射", "全天空"],
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "card",
+      "voiceover": "所以你站在地面朝任意方向看，进入眼睛的散射光里蓝光都占优势。",
+      "on_screen": "任何方向都偏蓝",
+      "keywords": ["视线", "占优势"],
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "这就是为什么晴天正午的天空最蓝，而靠近地平线的天空会因为光路更长而淡一些。",
+      "on_screen": "正午最蓝",
+      "keywords": ["正午", "地平线"],
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "split",
+      "voiceover": "日落时太阳贴近地平线，阳光要穿过更厚的大气层才能到达你所在的位置。",
+      "on_screen": "光路变得更长",
+      "keywords": ["厚大气", "长光路"],
+      "evidence_ids": ["ev_03"]
+    },
+    {
+      "layout": "kinetic",
+      "voiceover": "蓝光在漫长的路上被散射掉了大半，剩下的红橙光更容易穿过大气到达眼睛。",
+      "on_screen": "红橙光留下",
+      "keywords": ["蓝光被散射", "红橙", "抵达"],
+      "evidence_ids": ["ev_03"]
+    },
+    {
+      "layout": "immersive",
+      "voiceover": "所以日落时天空偏暖色，不是太阳变了颜色，而是大气把蓝光一层层筛掉了。",
+      "on_screen": "大气筛掉了蓝光",
+      "keywords": ["筛选", "暖色"],
+      "evidence_ids": ["ev_03"]
+    },
+    {
+      "layout": "card",
+      "voiceover": "反过来说，如果大气分子尺度变大，散射就不再严格按四次方衰减。",
+      "on_screen": "尺度决定规律",
+      "keywords": ["尺度", "偏离"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "split",
+      "voiceover": "云是水滴和冰晶，远大于波长，走的是米氏散射，所以云看起来是白的。",
+      "on_screen": "云为什么是白的",
+      "keywords": ["米氏散射", "水滴"],
+      "evidence_ids": ["ev_04"]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "把三个变量记住：波长、分子尺度、光走过的路径长度，就能解释大部分天空的颜色。",
+      "on_screen": "三个变量",
+      "keywords": ["波长", "尺度", "光路"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "kinetic",
+      "voiceover": "波长越短，被散射得越强；尺度越大，规律越接近几何反射。",
+      "on_screen": "两条规律",
+      "keywords": ["短波", "大颗粒", "反射"],
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "card",
+      "voiceover": "这也是为什么天空在污染较重时蓝得不纯，气溶胶改变了散射的粒子尺度。",
+      "on_screen": "气溶胶让天空发灰",
+      "keywords": ["气溶胶", "发灰"],
+      "evidence_ids": ["ev_04"]
+    },
+    {
+      "layout": "immersive",
+      "voiceover": "同一片天空，早晨、正午、黄昏，颜色依次由冷到暖，原因是光路长度在变。",
+      "on_screen": "一天三种颜色",
+      "keywords": ["早晨", "正午", "黄昏"],
+      "evidence_ids": ["ev_03"]
+    },
+    {
+      "layout": "split",
+      "voiceover": "在更高海拔，大气更稀薄，散射更少，天空看起来会明显更深更蓝。",
+      "on_screen": "高原天空更深",
+      "keywords": ["稀薄", "深蓝"],
+      "evidence_ids": ["ev_04"]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "到这里，蓝天空的成因已经能闭环解释，不需要额外的神秘力量。",
+      "on_screen": "成因可以闭环",
+      "keywords": ["闭环", "可解释"],
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "summary",
+      "voiceover": "以上每一条都能在下方列出的原文里逐条核对，你可以点开链接自行验证。",
+      "on_screen": "逐条可核对",
+      "keywords": ["来源", "可核对"],
+      "evidence_ids": []
+    }
+  ]
+}
