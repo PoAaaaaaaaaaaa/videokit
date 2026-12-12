@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "id": "ev_01",
+      "title": "瑞利散射：天空为什么是蓝色的",
+      "url": "https://example.org/rayleigh-scattering",
+      "site": "example.org",
+      "published": "2024-03-11",
+      "fetched_at": "2026-12-13T00:00:00+00:00",
+      "quote": "空气分子对波长较短的蓝光散射更强，散射强度大致与波长的四次方成反比。",
+      "first_party": true
+    },
+    {
+      "id": "ev_02",
+      "title": "为什么日落时天空会变红",
+      "url": "https://example.org/sunset-red",
+      "site": "example.org",
+      "published": "2023-09-02",
+      "fetched_at": "2026-12-13T00:00:00+00:00",
+      "quote": "太阳接近地平线时，阳光穿过的大气层更厚，蓝光大多被散射掉，剩下红橙光进入眼睛。",
+      "first_party": true
+    },
+    {
+      "id": "ev_03",
+      "title": "人眼对颜色的感知",
+      "url": "https://example.org/color-vision",
+      "site": "example.org",
+      "published": "2022-06-18",
+      "fetched_at": "2026-12-13T00:00:00+00:00",
+      "quote": "人眼有三种视锥细胞，分别对短、中、长波长的光最敏感，大脑据此判断颜色。",
+      "first_party": false
+    }
+  ]
+}
