@@ -1,0 +1,21 @@
+{
+  "id": "explain-v1",
+  "version": "1.1.0",
+  "title": "知识速览",
+  "tagline": "先看证据，再下结论",
+  "aspects": {
+    "9x16": { "width": 1080, "height": 1920, "previewWidth": 540 },
+    "16x9": { "width": 1920, "height": 1080, "previewWidth": 960 }
+  },
+  "fps": 30,
+  "slots": ["hook", "points", "points", "points", "points", "summary"],
+  "palette": {
+    "top": [14, 26, 54],
+    "bottom": [32, 58, 96],
+    "accent": [96, 190, 255],
+    "text": [255, 255, 255],
+    "muted": [176, 196, 226]
+  },
+  "captions": { "maxLines": 3 },
+  "margins": { "horizontalRatio": 0.059 }
+}
