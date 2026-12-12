@@ -9,10 +9,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .schemas import Evidence, EvidenceItem, Scene, Storyboard, Visual
+from .schemas import MAX_SCENES, MIN_SCENES, Evidence, EvidenceItem, Scene, Storyboard, Visual
 
-MAX_SCENES = 8
-MIN_SCENES = 3
+STYLES = ("magazine", "card", "immersive", "split", "kinetic")
+ALLOWED = set(STYLES) | {"hook", "summary"}
 MIN_QUOTE = 10
 
 
@@ -47,7 +47,7 @@ def parse_evidence(raw: object) -> Evidence:
             site=str(entry.get("site") or url.split("/")[2])[:60],
             published=str(entry["published"])[:32] if entry.get("published") else None,
             fetched_at=str(entry.get("fetched_at") or "unspecified"),
-            quote=quote[:200],
+            quote=quote[:400],
             first_party=bool(entry.get("first_party", False)),
         ))
     return Evidence(items=items)
@@ -62,9 +62,16 @@ def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
     for index, entry in enumerate(raw, start=1):
         if not isinstance(entry, dict):
             raise PreparedError(f"scene #{index} must be an object")
-        layout = str(entry.get("layout") or "diagram")
-        if layout not in {"hook", "diagram", "points", "summary"}:
-            raise PreparedError(f"scene #{index} has an unsupported layout: {layout}")
+        layout = str(entry.get("layout") or "card")
+        if layout == "points":
+            layout = "card"
+        if layout == "diagram":
+            layout = "card"
+        if layout not in ALLOWED:
+            raise PreparedError(
+                f"scene #{index} has an unsupported layout '{layout}'; "
+                f"use hook, {', '.join(STYLES)}, or summary"
+            )
         voiceover = str(entry.get("voiceover") or "").strip()
         if len(voiceover) < 4:
             raise PreparedError(f"scene #{index} needs a voiceover")
@@ -76,16 +83,20 @@ def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
             raise PreparedError(f"scene #{index} ({layout}) must cite at least one evidence id")
         visual_raw = entry.get("visual") if isinstance(entry.get("visual"), dict) else {}
         labels = [str(label)[:10] for label in (visual_raw.get("labels") or [])][:4]
+        keywords = [str(word)[:8] for word in (entry.get("keywords") or [])][:4]
         scenes.append(Scene(
             id=f"s{index:02d}",
             layout=layout,
             voiceover=voiceover[:120],
             on_screen=str(entry.get("on_screen") or voiceover)[:40],
-            visual=Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or "card")[:24], labels=labels),
+            visual=Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or layout)[:24], labels=labels),
             evidence_ids=evidence_ids,
+            keywords=keywords,
         ))
     if not MIN_SCENES <= len(scenes) <= MAX_SCENES:
-        raise PreparedError(f"a prepared job needs {MIN_SCENES}-{MAX_SCENES} scenes, got {len(scenes)}")
+        raise PreparedError(
+            f"a 3-minute cut needs {MIN_SCENES}-{MAX_SCENES} scenes, got {len(scenes)}"
+        )
     if scenes[0].layout != "hook":
         raise PreparedError("the first scene must use layout 'hook'")
     if scenes[-1].layout != "summary":
@@ -103,6 +114,12 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
         payload = json.loads(directory.read_text(encoding="utf-8"))
         evidence = parse_evidence(_field(payload, "evidence"))
         return evidence, parse_scenes(_field(payload, "scenes"), evidence)
+    for name in ("job.json", "script.json"):
+        candidate = directory / name
+        if candidate.is_file():
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+            evidence = parse_evidence(_field(payload, "evidence"))
+            return evidence, parse_scenes(_field(payload, "scenes"), evidence)
     evidence_path = directory / "evidence.json"
     storyboard_path = directory / "storyboard.json"
     if evidence_path.is_file() and storyboard_path.is_file():
@@ -116,14 +133,8 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
             if scene.layout != "summary" and not scene.evidence_ids:
                 raise PreparedError(f"{scene.id} must cite at least one evidence id")
         if len(board.scenes) < MIN_SCENES:
-            raise PreparedError(f"a prepared job needs at least {MIN_SCENES} scenes")
+            raise PreparedError(f"a 3-minute cut needs at least {MIN_SCENES} scenes")
         if not board.sources_line:
             board.sources_line = "信息来源：" + "、".join(item.site for item in evidence.items[:3])
         return evidence, board
-    for name in ("job.json", "script.json"):
-        candidate = directory / name
-        if candidate.is_file():
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-            evidence = parse_evidence(_field(payload, "evidence"))
-            return evidence, parse_scenes(_field(payload, "scenes"), evidence)
-    raise PreparedError(f"no prepared job found in {directory}; expected evidence.json + storyboard.json")
+    raise PreparedError(f"no prepared job found in {directory}; expected job.json or evidence.json + storyboard.json")
