@@ -1,28 +1,27 @@
 name: videokit
 
-# One topic in, one video out. Keep the whole job well under five minutes so a
-# caller never waits on a long queue: preview geometry by default, 30 fps source,
-# and a single deterministic encode pass.
+# Topic in, video out. The assistant authors evidence + scenes before dispatch, so
+# this job only narrates and encodes: roughly 3-5 minutes for a 3-minute cut.
 
 on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "主题（可写受众、语气、重点）；留空则用 job.json 的标题"
+        description: "主题；留空则用 job.json 的标题"
         required: false
         default: ""
       job:
-        description: "已写好的稿件目录或 job.json（AI 先查资料写好文案后上传）"
+        description: "已写好的稿件目录，例如 entries/<slug>"
         required: false
         default: ""
       duration:
-        description: "目标秒数"
+        description: "目标秒数（不得低于 180）"
         required: true
-        default: "45"
+        default: "180"
       preview:
-        description: "1 = 半尺寸预览（540x960 + 960x540），0 = 正式尺寸"
+        description: "1 = 半尺寸预览，0 = 正式尺寸"
         required: true
-        default: "1"
+        default: "0"
       aspects:
         description: "画幅，逗号分隔：9x16,16x9"
         required: true
@@ -33,7 +32,7 @@ on:
         default: "explain-v1"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: videokit-${{ github.ref }}
@@ -42,7 +41,7 @@ concurrency:
 jobs:
   make:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -51,8 +50,7 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Cache CJK font and ffmpeg
-        id: system
+      - name: Install ffmpeg and CJK font
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
@@ -69,9 +67,6 @@ jobs:
         run: |
           test -f "$JOB/job.json" || { echo "missing $JOB/job.json"; exit 1; }
           python -m videokit.inspect_job "$JOB"
-
-      - name: Doctor
-        run: videokit doctor
 
       - name: Make video
         env:
@@ -90,8 +85,7 @@ jobs:
           START=$(date +%s)
           if [ -n "$JOB" ]; then
             videokit make --job "$JOB" --template "${{ inputs.template }}" \
-              --aspects "${{ inputs.aspects }}" $FLAGS \
-              --out ./outputs > result.json 2> progress.log
+              --aspects "${{ inputs.aspects }}" $FLAGS --out ./outputs > result.json 2> progress.log
           else
             videokit make "${{ inputs.topic }}" --template "${{ inputs.template }}" \
               --duration "${{ inputs.duration }}" --aspects "${{ inputs.aspects }}" $FLAGS \
@@ -106,6 +100,40 @@ jobs:
           tail -20 progress.log
           exit $CODE
 
+      - name: Publish download links
+        if: success()
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          JOB_DIR=$(python -c "import json;print(json.load(open('result.json'))['job_id'])" 2>/dev/null)
+          TOPIC=$(python -c "import json;d=json.load(open('result.json'));print(d.get('topic') or '')" 2>/dev/null)
+          if [ -z "$TOPIC" ]; then
+            TOPIC=$(python -c "import json,glob;p=sorted(glob.glob('outputs/*/storyboard.json'))[-1];print(json.load(open(p))['title'])" 2>/dev/null)
+          fi
+          if [ -z "$JOB_DIR" ] || [ ! -d "outputs/$JOB_DIR" ]; then
+            JOB_DIR=$(basename "$(ls -d outputs/* | head -1)")
+          fi
+          python -m videokit.publish "outputs/$JOB_DIR" --topic "$TOPIC" --repo "$REPO" \
+            --run-id "$GITHUB_RUN_ID" | tee publish.json
+          python - <<'PY' >> $GITHUB_STEP_SUMMARY
+          import json
+          try:
+              data = json.load(open("publish.json", encoding="utf-8"))
+          except Exception:
+              raise SystemExit(0)
+          if not data.get("ok"):
+              print("publish failed:", data.get("error"))
+              raise SystemExit(0)
+          print("\n## 直接下载\n")
+          for name, url in (data.get("videos") or {}).items():
+              print(f"- [{name}]({url})")
+          print()
+          print(f"- 全部文件：{data.get('release')}")
+          PY
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -119,8 +147,10 @@ jobs:
             outputs/**/captions.srt
             outputs/**/result.json
             outputs/**/storyboard.json
-            outputs/**/evidence.json
-            entries/**
             result.json
             progress.log
+            publish.json
           if-no-files-found: warn
+
+# The publish step repos the Release assets, so a caller can hand the topic owner a
+# plain https URL that downloads without signing in.
