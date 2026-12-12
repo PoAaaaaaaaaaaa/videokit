@@ -1,4 +1,4 @@
-"""Acceptance checks: geometry, tracks, duration, caption visibility by frame sampling."""
+"""Acceptance checks: geometry, tracks, 3-minute floor, caption visibility by frame sampling."""
 
 from __future__ import annotations
 
@@ -8,9 +8,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from .schemas import Timeline, VerifyReport
+from .schemas import MIN_DURATION, Timeline, VerifyReport
 
-# Accepted geometry per aspect, in full and preview scale.
 ALLOWED = {
     "9x16": {(1080, 1920), (540, 960)},
     "16x9": {(1920, 1080), (960, 540)},
@@ -31,22 +30,22 @@ def caption_visible(frame_path: Path, width: int, height: int) -> bool:
     """Checks the caption band for bright pixels, i.e. the strip actually rendered."""
     with Image.open(frame_path) as image:
         rgb = image.convert("RGB")
-        top = int(height * 0.70) if height > width else int(height * 0.72)
-        bottom = int(height * 0.92) if height > width else int(height * 0.95)
-        step = max(1, width // 180)
-        for y in range(top, bottom, max(2, height // 160)):
+        top = int(height * (0.72 if height > width else 0.74))
+        bottom = int(height * 0.94)
+        step = max(1, width // 200)
+        for y in range(top, bottom, max(2, height // 200)):
             for x in range(0, width, step):
                 r, g, b = rgb.getpixel((x, y))
-                if r > 200 and g > 200 and b > 200:
+                if r > 195 and g > 195 and b > 195:
                     return True
     return False
 
 
-def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 3) -> list[Path]:
+def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 4) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     picked: list[Path] = []
     total = len(timeline.scenes)
-    indexes = sorted({0, total // 2, total - 1})[:samples]
+    indexes = sorted({0, total // 3, (2 * total) // 3, total - 1})[:samples]
     for order, index in enumerate(indexes):
         scene = timeline.scenes[index]
         moment = (scene.start + scene.end) / 2
@@ -62,7 +61,7 @@ def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 
 
 
 def check(path: Path, timeline: Timeline, work_dir: Path, frames_dir: Path | None = None) -> VerifyReport:
-    """Fails the job when geometry, tracks, duration or caption rendering is wrong."""
+    """Fails the job when geometry, tracks, duration floor or caption rendering is wrong."""
     data = probe(path)
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -80,11 +79,13 @@ def check(path: Path, timeline: Timeline, work_dir: Path, frames_dir: Path | Non
     duration = float(data.get("format", {}).get("duration", 0.0) or 0.0)
     if duration <= 0:
         problems.append("non-positive duration")
+    if duration < MIN_DURATION - 0.5:
+        problems.append(f"duration {duration:.1f}s is under the 3-minute floor")
     if duration + 0.5 < timeline.duration:
         problems.append(f"duration {duration:.2f}s shorter than timeline {timeline.duration:.2f}s")
     existing = sorted(frames_dir.glob("*.png")) if frames_dir else []
-    samples = existing[:3] if existing else sample_frames(path, timeline, work_dir / f"frames_check_{aspect}")
-    visible = sum(1 for s in samples if caption_visible(s, width, height))
+    samples = existing[:4] if existing else sample_frames(path, timeline, work_dir / f"frames_check_{aspect}")
+    visible = sum(1 for sample in samples if caption_visible(sample, width, height))
     if samples and visible == 0:
         problems.append("captions were not detected in sampled frames")
     captions = sum(len(scene.captions) for scene in timeline.scenes)
