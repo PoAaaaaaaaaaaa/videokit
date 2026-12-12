@@ -1,12 +1,21 @@
 """Validated data contracts shared by the CLI, pipeline and renderer."""
+
 from __future__ import annotations
 
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-
 Aspect = Literal["9x16", "16x9"]
+
+# Five visual styles the assistant chooses per scene; hook/summary are fixed roles.
+ContentLayout = Literal["magazine", "card", "immersive", "split", "kinetic"]
+Layout = Literal["hook", "summary", "magazine", "card", "immersive", "split", "kinetic"]
+
+MIN_DURATION = 180
+MAX_DURATION = 600
+MIN_SCENES = 18
+MAX_SCENES = 40
 
 
 def geometry(aspect: str, preview: bool) -> tuple[int, int]:
@@ -18,7 +27,7 @@ def geometry(aspect: str, preview: bool) -> tuple[int, int]:
 class Brief(BaseModel):
     topic: str = Field(min_length=2, max_length=200)
     template: str = "explain-v1"
-    duration: int = Field(default=45, ge=15, le=180)
+    duration: int = Field(default=MIN_DURATION, ge=MIN_DURATION, le=MAX_DURATION)
     preview: bool = False
     aspects: list[Aspect] = Field(default_factory=lambda: ["9x16", "16x9"])
     language: Literal["zh"] = "zh"
@@ -68,16 +77,18 @@ class Visual(BaseModel):
 
 class Scene(BaseModel):
     id: str = Field(pattern=r"^s\d{2}$")
-    layout: Literal["hook", "diagram", "points", "summary"] = "diagram"
+    layout: Layout = "card"
     voiceover: str = Field(min_length=4, max_length=120)
     on_screen: str = Field(min_length=2, max_length=40)
     visual: Visual = Field(default_factory=Visual)
     evidence_ids: list[str] = Field(default_factory=list)
+    # Short highlighted words shown by kinetic/immersive layouts, in speaking order.
+    keywords: list[str] = Field(default_factory=list)
 
 
 class Storyboard(BaseModel):
     title: str
-    scenes: list[Scene] = Field(min_length=3, max_length=10)
+    scenes: list[Scene] = Field(min_length=3, max_length=MAX_SCENES)
     sources_line: str = ""
 
     @field_validator("scenes")
@@ -111,18 +122,21 @@ class Caption(BaseModel):
 
 class TimelineScene(BaseModel):
     id: str
-    layout: Literal["hook", "diagram", "points", "summary"]
+    layout: Layout
     start: float
     end: float
     audio: str
     background: str
     captions: list[Caption]
     evidence_ids: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    # Resolved from the storyboard so the renderer never needs the board itself.
+    on_screen: str = ""
 
 
 class Timeline(BaseModel):
     template: str = "explain-v1"
-    template_version: str = "1.0.0"
+    template_version: str = "2.0.0"
     aspect: str = "9x16"
     width: int = 1080
     height: int = 1920
@@ -153,6 +167,7 @@ class VerifyReport(BaseModel):
 
 class JobResult(BaseModel):
     job_id: str
+    topic: str = ""
     status: Literal["ok", "needs_review", "failed"]
     video: str | None = None
     videos: dict[str, str] = Field(default_factory=dict)
