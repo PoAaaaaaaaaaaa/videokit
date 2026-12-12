@@ -1,0 +1,180 @@
+{
+  "topic": "GitHub 是什么：一亿开发者的代码协作现场",
+  "evidence": [
+    {
+      "id": "e1",
+      "url": "https://docs.github.com/en/get-started/start-your-journey/what-is-github",
+      "quote": "GitHub is a platform that supports your entire software development process, from planning work to deploying and operating software.",
+      "title": "What is GitHub?",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e2",
+      "url": "https://docs.github.com/en/get-started/start-your-journey/what-is-github",
+      "quote": "GitHub builds on Git by hosting your Git projects, called repositories, in the cloud, as well as adding planning and collaboration tools that make it easier for teams to work together.",
+      "title": "What is GitHub?",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e3",
+      "url": "https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories",
+      "quote": "A repository is the most basic element of GitHub. It's a place where you can store your code, your files, and each file's revision history.",
+      "title": "About repositories",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e4",
+      "url": "https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories",
+      "quote": "You can use issues to collect user feedback, report software bugs, and organize tasks you'd like to accomplish.",
+      "title": "About repositories",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e5",
+      "url": "https://docs.github.com/en/actions/get-started/understand-github-actions",
+      "quote": "GitHub Actions is a continuous integration and continuous delivery (CI/CD) platform that allows you to automate your build, test, and deployment pipeline.",
+      "title": "Understanding GitHub Actions",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e6",
+      "url": "https://docs.github.com/en/actions/get-started/understand-github-actions",
+      "quote": "GitHub provides Linux, Windows, and macOS virtual machines to run your workflows, or you can host your own self-hosted runners",
+      "title": "Understanding GitHub Actions",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e7",
+      "url": "https://docs.github.com/en/copilot/get-started/what-is-github-copilot",
+      "quote": "GitHub Copilot is an AI assistant that helps you write, understand, and ship software.",
+      "title": "About GitHub Copilot",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e8",
+      "url": "https://github.blog/news-insights/octoverse/octoverse-2024/",
+      "quote": "In 2024, developers around the world made more than 5.2 billion contributions to more than 518 million open source, public, and private projects.",
+      "title": "Octoverse 2024",
+      "site": "GitHub Blog",
+      "first_party": false
+    },
+    {
+      "id": "e9",
+      "url": "https://github.blog/news-insights/octoverse/octoverse-2024/",
+      "quote": "In early 2023, we celebrated reaching 100 million total developers on GitHub",
+      "title": "Octoverse 2024",
+      "site": "GitHub Blog",
+      "first_party": false
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s01",
+      "layout": "hook",
+      "voiceover": "GitHub 是全球最大的代码托管社区，2023 年开发者突破一亿，去年一年贡献超五十二亿次。",
+      "on_screen": "GitHub：一亿开发者的代码广场",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e9",
+        "e8"
+      ]
+    },
+    {
+      "id": "s02",
+      "layout": "points",
+      "voiceover": "它覆盖从规划到部署的整个流程，底层是开源的 Git。",
+      "on_screen": "一个平台，覆盖整个开发流程",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "id": "s03",
+      "layout": "points",
+      "voiceover": "仓库是基本单位，装着代码和全部修改历史。",
+      "on_screen": "仓库：代码 + 全部修改历史",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e3"
+      ]
+    },
+    {
+      "id": "s04",
+      "layout": "points",
+      "voiceover": "Issue 用来记需求和 Bug，Pull Request 先评审再合并。",
+      "on_screen": "Issue 记问题，PR 先评审再合并",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e4"
+      ]
+    },
+    {
+      "id": "s05",
+      "layout": "points",
+      "voiceover": "Actions 用一份 YAML 自动构建、测试和部署。",
+      "on_screen": "Actions：推代码就自动构建部署",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "id": "s06",
+      "layout": "points",
+      "voiceover": "Copilot 是内置 AI 助手，边写边补全，还能审查改动。",
+      "on_screen": "Copilot：内置 AI 结对编程",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e7"
+      ]
+    },
+    {
+      "id": "s07",
+      "layout": "summary",
+      "voiceover": "建一个仓库，就是入门的第一步。",
+      "on_screen": "从第一个仓库开始",
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e1"
+      ]
+    }
+  ]
+}
