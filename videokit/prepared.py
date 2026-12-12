@@ -1,0 +1,129 @@
+"""Prepared jobs: the assistant authors evidence and storyboard up front.
+
+Rendering then only synthesises speech and encodes frames, so a build never waits
+on search or an LLM inside CI. Every claim still has to name a real evidence id.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .schemas import Evidence, EvidenceItem, Scene, Storyboard, Visual
+
+MAX_SCENES = 8
+MIN_SCENES = 3
+MIN_QUOTE = 10
+
+
+class PreparedError(RuntimeError):
+    """Raised when a prepared job is missing, malformed, or unbound to evidence."""
+
+
+def _field(payload: dict, name: str) -> object:
+    if name not in payload:
+        raise PreparedError(f"prepared job is missing '{name}'")
+    return payload[name]
+
+
+def parse_evidence(raw: object) -> Evidence:
+    """Builds evidence records, rejecting blank urls or quotes instead of patching them."""
+    if not isinstance(raw, list) or not raw:
+        raise PreparedError("evidence must be a non-empty list")
+    items: list[EvidenceItem] = []
+    for index, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            raise PreparedError(f"evidence #{index} must be an object")
+        url = str(entry.get("url") or "").strip()
+        quote = str(entry.get("quote") or "").strip()
+        if not url.startswith("http"):
+            raise PreparedError(f"evidence #{index} needs an absolute http(s) url")
+        if len(quote) < MIN_QUOTE:
+            raise PreparedError(f"evidence #{index} quote is too short to support a claim")
+        items.append(EvidenceItem(
+            id=str(entry.get("id") or f"ev_{index:02d}"),
+            title=str(entry.get("title") or url)[:120],
+            url=url,
+            site=str(entry.get("site") or url.split("/")[2])[:60],
+            published=str(entry["published"])[:32] if entry.get("published") else None,
+            fetched_at=str(entry.get("fetched_at") or "unspecified"),
+            quote=quote[:200],
+            first_party=bool(entry.get("first_party", False)),
+        ))
+    return Evidence(items=items)
+
+
+def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
+    """Validates layouts, ids and evidence bindings; unknown ids are a hard error here."""
+    if not isinstance(raw, list):
+        raise PreparedError("scenes must be a list")
+    known = {item.id for item in evidence.items}
+    scenes: list[Scene] = []
+    for index, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            raise PreparedError(f"scene #{index} must be an object")
+        layout = str(entry.get("layout") or "diagram")
+        if layout not in {"hook", "diagram", "points", "summary"}:
+            raise PreparedError(f"scene #{index} has an unsupported layout: {layout}")
+        voiceover = str(entry.get("voiceover") or "").strip()
+        if len(voiceover) < 4:
+            raise PreparedError(f"scene #{index} needs a voiceover")
+        evidence_ids = [str(value) for value in (entry.get("evidence_ids") or [])]
+        unknown = [value for value in evidence_ids if value not in known]
+        if unknown:
+            raise PreparedError(f"scene #{index} cites unknown evidence: {', '.join(unknown)}")
+        if layout != "summary" and not evidence_ids:
+            raise PreparedError(f"scene #{index} ({layout}) must cite at least one evidence id")
+        visual_raw = entry.get("visual") if isinstance(entry.get("visual"), dict) else {}
+        labels = [str(label)[:10] for label in (visual_raw.get("labels") or [])][:4]
+        scenes.append(Scene(
+            id=f"s{index:02d}",
+            layout=layout,
+            voiceover=voiceover[:120],
+            on_screen=str(entry.get("on_screen") or voiceover)[:40],
+            visual=Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or "card")[:24], labels=labels),
+            evidence_ids=evidence_ids,
+        ))
+    if not MIN_SCENES <= len(scenes) <= MAX_SCENES:
+        raise PreparedError(f"a prepared job needs {MIN_SCENES}-{MAX_SCENES} scenes, got {len(scenes)}")
+    if scenes[0].layout != "hook":
+        raise PreparedError("the first scene must use layout 'hook'")
+    if scenes[-1].layout != "summary":
+        raise PreparedError("the last scene must use layout 'summary'")
+    title = str(evidence.items[0].title or "知识速览")[:60]
+    board = Storyboard(title=title, scenes=scenes)
+    board.sources_line = "信息来源：" + "、".join(item.site for item in evidence.items[:3])
+    return board
+
+
+def load(directory: Path) -> tuple[Evidence, Storyboard]:
+    """Reads evidence.json + storyboard.json, or one combined job.json, from a directory."""
+    directory = Path(directory)
+    if directory.is_file():
+        payload = json.loads(directory.read_text(encoding="utf-8"))
+        evidence = parse_evidence(_field(payload, "evidence"))
+        return evidence, parse_scenes(_field(payload, "scenes"), evidence)
+    evidence_path = directory / "evidence.json"
+    storyboard_path = directory / "storyboard.json"
+    if evidence_path.is_file() and storyboard_path.is_file():
+        evidence = Evidence.model_validate_json(evidence_path.read_text(encoding="utf-8"))
+        board = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
+        known = {item.id for item in evidence.items}
+        for scene in board.scenes:
+            unknown = [value for value in scene.evidence_ids if value not in known]
+            if unknown:
+                raise PreparedError(f"{scene.id} cites unknown evidence: {', '.join(unknown)}")
+            if scene.layout != "summary" and not scene.evidence_ids:
+                raise PreparedError(f"{scene.id} must cite at least one evidence id")
+        if len(board.scenes) < MIN_SCENES:
+            raise PreparedError(f"a prepared job needs at least {MIN_SCENES} scenes")
+        if not board.sources_line:
+            board.sources_line = "信息来源：" + "、".join(item.site for item in evidence.items[:3])
+        return evidence, board
+    for name in ("job.json", "script.json"):
+        candidate = directory / name
+        if candidate.is_file():
+            payload = json.loads(candidate.read_text(encoding="utf-8"))
+            evidence = parse_evidence(_field(payload, "evidence"))
+            return evidence, parse_scenes(_field(payload, "scenes"), evidence)
+    raise PreparedError(f"no prepared job found in {directory}; expected evidence.json + storyboard.json")
