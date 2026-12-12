@@ -13,7 +13,7 @@ from .schemas import Evidence, EvidenceItem
 
 
 MIN_QUOTE = 18
-MAX_QUOTE = 120
+MAX_QUOTE = 260
 
 
 def now_iso() -> str:
