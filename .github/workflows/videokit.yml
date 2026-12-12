@@ -1,0 +1,126 @@
+name: videokit
+
+# One topic in, one video out. Keep the whole job well under five minutes so a
+# caller never waits on a long queue: preview geometry by default, 30 fps source,
+# and a single deterministic encode pass.
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "主题（可写受众、语气、重点）；留空则用 job.json 的标题"
+        required: false
+        default: ""
+      job:
+        description: "已写好的稿件目录或 job.json（AI 先查资料写好文案后上传）"
+        required: false
+        default: ""
+      duration:
+        description: "目标秒数"
+        required: true
+        default: "45"
+      preview:
+        description: "1 = 半尺寸预览（540x960 + 960x540），0 = 正式尺寸"
+        required: true
+        default: "1"
+      aspects:
+        description: "画幅，逗号分隔：9x16,16x9"
+        required: true
+        default: "9x16,16x9"
+      template:
+        description: "模板"
+        required: true
+        default: "explain-v1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: videokit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache CJK font and ffmpeg
+        id: system
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
+
+      - name: Install videokit
+        run: |
+          python -m pip install --upgrade pip -q
+          python -m pip install -e . -q
+
+      - name: Show authored script
+        if: inputs.job != ''
+        env:
+          JOB: ${{ inputs.job }}
+        run: |
+          test -f "$JOB/job.json" || { echo "missing $JOB/job.json"; exit 1; }
+          python -m videokit.inspect_job "$JOB"
+
+      - name: Doctor
+        run: videokit doctor
+
+      - name: Make video
+        env:
+          SEARXNG_URL: ${{ vars.SEARXNG_URL }}
+          SEARXNG_KEY: ${{ secrets.SEARXNG_KEY }}
+          VIDEOKIT_LLM_BASE_URL: ${{ vars.VIDEOKIT_LLM_BASE_URL }}
+          VIDEOKIT_LLM_API_KEY: ${{ secrets.VIDEOKIT_LLM_API_KEY }}
+          VIDEOKIT_LLM_MODEL: ${{ vars.VIDEOKIT_LLM_MODEL }}
+          VIDEOKIT_VOICE: ${{ vars.VIDEOKIT_VOICE }}
+          VIDEOKIT_FONTS: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.preview }}" = "1" ]; then FLAGS="--preview"; fi
+          JOB="${{ inputs.job }}"
+          set +e
+          START=$(date +%s)
+          if [ -n "$JOB" ]; then
+            videokit make --job "$JOB" --template "${{ inputs.template }}" \
+              --aspects "${{ inputs.aspects }}" $FLAGS \
+              --out ./outputs > result.json 2> progress.log
+          else
+            videokit make "${{ inputs.topic }}" --template "${{ inputs.template }}" \
+              --duration "${{ inputs.duration }}" --aspects "${{ inputs.aspects }}" $FLAGS \
+              --out ./outputs > result.json 2> progress.log
+          fi
+          CODE=$?
+          END=$(date +%s)
+          echo "exit=$CODE elapsed=$((END-START))s" | tee -a $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat result.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -20 progress.log
+          exit $CODE
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: videokit-output
+          retention-days: 7
+          path: |
+            outputs/**/*.mp4
+            outputs/**/sources.md
+            outputs/**/timeline.json
+            outputs/**/captions.srt
+            outputs/**/result.json
+            outputs/**/storyboard.json
+            outputs/**/evidence.json
+            entries/**
+            result.json
+            progress.log
+          if-no-files-found: warn
