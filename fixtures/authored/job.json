@@ -1,0 +1,66 @@
+{
+  "topic": "为什么天空是蓝色的？讲给小学生听",
+  "evidence": [
+    {
+      "id": "ev_01",
+      "title": "瑞利散射",
+      "url": "https://zh.wikipedia.org/wiki/%E7%91%9E%E5%88%A9%E6%95%A3%E5%B0%84",
+      "site": "zh.wikipedia.org",
+      "quote": "空气分子对波长较短的蓝光散射更强，散射强度大致与波长的四次方成反比。",
+      "first_party": true
+    },
+    {
+      "id": "ev_02",
+      "title": "天空",
+      "url": "https://zh.wikipedia.org/wiki/%E5%A4%A9%E7%A9%BA",
+      "site": "zh.wikipedia.org",
+      "quote": "白天太阳光穿过大气层，被散射的蓝光进入我们的眼睛，于是天空看起来是蓝色的。",
+      "first_party": true
+    },
+    {
+      "id": "ev_03",
+      "title": "日落",
+      "url": "https://zh.wikipedia.org/wiki/%E6%97%A5%E8%90%BD",
+      "site": "zh.wikipedia.org",
+      "quote": "日落时阳光穿过更厚的大气层，蓝光大多被散射掉，剩下的红橙光让天空变暖。",
+      "first_party": true
+    }
+  ],
+  "scenes": [
+    {
+      "layout": "hook",
+      "voiceover": "天空明明是空气，为什么看上去是蓝色的？",
+      "on_screen": "天空为什么是蓝的？",
+      "visual": { "kind": "builtin_diagram", "key": "question", "labels": [] },
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "points",
+      "voiceover": "阳光里混着各种颜色，蓝光波长最短。",
+      "on_screen": "蓝光波长最短",
+      "visual": { "kind": "builtin_diagram", "key": "card", "labels": ["波长", "光谱"] },
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "points",
+      "voiceover": "空气分子把蓝光撞得四处飞散，散射强度和波长的四次方成反比。",
+      "on_screen": "蓝光被散射得最厉害",
+      "visual": { "kind": "builtin_diagram", "key": "card", "labels": ["散射", "四次方"] },
+      "evidence_ids": ["ev_01"]
+    },
+    {
+      "layout": "points",
+      "voiceover": "你抬头时，眼睛收到的正是这些四处散射的蓝光。",
+      "on_screen": "眼睛收到散射的蓝光",
+      "visual": { "kind": "builtin_diagram", "key": "card", "labels": ["视线", "天空"] },
+      "evidence_ids": ["ev_02"]
+    },
+    {
+      "layout": "summary",
+      "voiceover": "日落时大气更厚，蓝光被散射掉，天空就变成暖色的了。",
+      "on_screen": "日落为什么变红",
+      "visual": { "kind": "builtin_diagram", "key": "summary", "labels": [] },
+      "evidence_ids": ["ev_03"]
+    }
+  ]
+}
