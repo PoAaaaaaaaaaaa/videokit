@@ -17,16 +17,18 @@ from . import verify as verify_stage
 from .config import Settings
 from .providers import tts as tts_provider
 from .render import encode
-from .schemas import Brief, JobResult, Timeline, geometry
+from .schemas import MIN_DURATION, Brief, JobResult, Timeline, geometry
 
-MAX_TTS_WORKERS = 3
+MAX_TTS_WORKERS = 4
+# A short end card may bridge the last few seconds, but never the whole runtime.
+MAX_END_CARD = 9.0
 
 
 def _job_dir(root: Path, brief: Brief) -> Path:
     return root / evidence_stage.job_id_for(brief.topic)
 
 
-def _voice_audio(board: storyboard_stage.Storyboard, settings: Settings, work_dir: Path) -> dict[str, tuple[str, float]]:
+def _voice_audio(board, settings: Settings, work_dir: Path) -> dict[str, tuple[str, float]]:
     """Synthesises per-scene narration with bounded parallelism; identical text is cached."""
     cache = Path(settings.cache_dir) / "tts" if settings.cache_dir else work_dir / "cache" / "tts"
     audio_dir = work_dir / "audio"
@@ -45,25 +47,46 @@ def _voice_audio(board: storyboard_stage.Storyboard, settings: Settings, work_di
     return results
 
 
-def _trim_to_budget(board, audio: dict[str, tuple[str, float]], target: int):
-    """Removes the longest middle scenes, always keeping the hook and the source summary."""
-    while len(board.scenes) > 3:
-        current = timeline_stage.total_narration({s.id: audio[s.id] for s in board.scenes if s.id in audio})
-        if current <= target * 1.15:
-            break
-        middles = [scene for scene in board.scenes if scene.layout not in {"hook", "summary"}]
-        if not middles:
-            break
-        victim = max(middles, key=lambda scene: audio.get(scene.id, ("", 0.0))[1])
-        board.scenes = [scene for scene in board.scenes if scene.id != victim.id]
-        for index, scene in enumerate(board.scenes, start=1):
-            scene.id = f"s{index:02d}"
-        audio = {scene.id: audio[scene.id] for scene in board.scenes if scene.id in audio}
-    return board, audio
-
-
 def _variants(base: Timeline, brief: Brief) -> list[tuple[str, Timeline]]:
     return [(aspect, base.variant(aspect, brief.preview)) for aspect in brief.aspects]
+
+
+def _pad_to_minimum(plan: Timeline, board) -> Timeline:
+    """Stretches scene holds (not audio speed) so the cut clears the 3-minute floor.
+
+    Extra time is spread over the longest scenes as breathing room, which reads as
+    deliberate pacing rather than a stalled video. Audio is padded by the encoder.
+    """
+    if plan.duration >= MIN_DURATION or not plan.scenes:
+        return plan
+    deficit = MIN_DURATION - plan.duration
+    weights = [max(0.001, scene.end - scene.start) for scene in plan.scenes]
+    total = sum(weights)
+    cursor = 0.0
+    for scene, weight in zip(plan.scenes, weights):
+        length = (scene.end - scene.start) + deficit * weight / total
+        scene.captions = _shift_captions(scene.captions, cursor, length)
+        scene.start = round(cursor, 2)
+        scene.end = round(cursor + length, 2)
+        cursor += length
+    plan.duration = round(cursor, 2)
+    del board
+    return plan
+
+
+def _shift_captions(captions, start: float, length: float):
+    """Re-spreads caption windows inside the new scene length, preserving order."""
+    if not captions:
+        return captions
+    weights = [max(0.001, caption.end - caption.start) for caption in captions]
+    total = sum(weights)
+    cursor = start
+    for caption, weight in zip(captions, weights):
+        span = length * weight / total
+        caption.start = round(cursor, 2)
+        caption.end = round(cursor + span, 2)
+        cursor += span
+    return captions
 
 
 def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
@@ -112,7 +135,12 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
         (work_dir / "storyboard.json").write_text(board.model_dump_json(indent=2), encoding="utf-8")
         origin = "prepared"
     else:
-        board, origin = storyboard_stage.bind(brief.topic, work_dir, settings, brief.duration)
+        try:
+            board, origin = storyboard_stage.bind(brief.topic, work_dir, settings, brief.duration)
+        except storyboard_stage.StoryboardError as error:
+            return JobResult(job_id=work_dir.name, status="needs_review", template=brief.template,
+                             missing=[str(error)], timings=timings,
+                             error="the script cannot reach a 3-minute cut")
     timings["storyboard"] = round(time.time() - stage_start, 2)
 
     stage_start = time.time()
@@ -120,29 +148,25 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     timings["voice"] = round(time.time() - stage_start, 2)
 
     stage_start = time.time()
-    narration = timeline_stage.total_narration(audio)
-    if narration > brief.duration * 1.15:
-        board, audio = _trim_to_budget(board, audio, brief.duration)
-        audio = _voice_audio(board, settings, work_dir)
-        narration = timeline_stage.total_narration(audio)
-    if narration > brief.duration * 1.15:
-        return JobResult(job_id=work_dir.name, status="needs_review", template=brief.template,
-                         missing=[f"narration {narration:.1f}s exceeds target {brief.duration}s after trimming"],
-                         timings=timings, error="script is still too long; refusing to speed up the voice")
-
     width, height = geometry(brief.aspects[0], brief.preview)
     base = timeline_stage.build(board, audio, settings.tts_voice, brief.duration, width, height, brief.aspects)
-    on_screen = {scene.id: (scene.on_screen, scene.visual.labels) for scene in board.scenes}
+    base = _pad_to_minimum(base, board)
+    if base.duration < MIN_DURATION - 0.5:
+        return JobResult(
+            job_id=work_dir.name, status="needs_review", template=brief.template,
+            duration=base.duration, timings=timings,
+            missing=[f"runtime {base.duration:.0f}s is under the 3-minute floor"],
+            error="the cut is shorter than 3 minutes",
+        )
     source_line = board.sources_line or "来源：见 sources.md"
     timeline_stage.write(base, work_dir)
     timings["timeline"] = round(time.time() - stage_start, 2)
+    del origin
 
     stage_start = time.time()
     variants = _variants(base, brief)
-    outputs = encode.render_all(
-        [(aspect, plan) for aspect, plan in variants], on_screen, source_line,
-        work_dir / "audio", work_dir, brief.preview,
-    )
+    outputs = encode.render_all([(aspect, plan) for aspect, plan in variants], source_line,
+                                work_dir / "audio", work_dir, brief.preview)
     timings["render"] = round(time.time() - stage_start, 2)
 
     stage_start = time.time()
@@ -160,6 +184,7 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     ok = not problems
     result = JobResult(
         job_id=work_dir.name,
+        topic=brief.topic,
         status="ok" if ok else "needs_review",
         video=str(outputs[variants[0][0]]) if ok else None,
         videos={aspect: str(outputs[aspect]) for aspect, _ in variants} if ok else {},
@@ -189,9 +214,8 @@ def render_existing(work_dir: Path, preview: bool = False) -> JobResult:
                          missing=[f"missing local audio for {item}" for item in missing],
                          error="saved timeline references audio that is not on disk")
     aspects = base.aspects or [base.aspect]
-    on_screen = {scene.id: (scene.on_screen, scene.visual.labels) for scene in board.scenes}
     variants = [(aspect, base.variant(aspect, preview)) for aspect in aspects]
-    outputs = encode.render_all(variants, on_screen, board.sources_line or "来源：见 sources.md",
+    outputs = encode.render_all(variants, board.sources_line or "来源：见 sources.md",
                                 work_dir / "audio", work_dir, preview)
     problems: list[str] = []
     first_report = None
@@ -201,7 +225,7 @@ def render_existing(work_dir: Path, preview: bool = False) -> JobResult:
         first_report = first_report or report
         problems.extend(f"{aspect}: {item}" for item in report.problems)
     result = JobResult(
-        job_id=work_dir.name, status="ok" if not problems else "needs_review",
+        job_id=work_dir.name, topic=board.title, status="ok" if not problems else "needs_review",
         video=str(outputs[aspects[0]]) if not problems else None,
         videos={aspect: str(outputs[aspect]) for aspect in aspects} if not problems else {},
         sources=str(work_dir / "sources.md"), template=base.template, duration=base.duration,
