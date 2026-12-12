@@ -76,7 +76,9 @@ def _make(args) -> int:
     _log(f"videokit: topic={brief.topic!r} template={brief.template} duration={brief.duration}s preview={brief.preview}")
     _log("videokit: collecting evidence…")
     result = pipeline.make(brief, Path(args.out).resolve(), settings)
-    _emit(json.loads(result.model_dump_json()))
+    payload = json.loads(result.model_dump_json())
+    payload["downloads"] = {name: str(Path(path).resolve()) for name, path in result.videos.items()}
+    _emit(payload)
     if result.status != "ok":
         _log(f"videokit: {result.status}: {result.error or ''}")
         return 2
@@ -100,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     make_parser = sub.add_parser("make", help="collect evidence and render one video")
     make_parser.add_argument("topic", nargs="?", default="")
     make_parser.add_argument("--template", default="explain-v1", choices=["explain-v1"])
-    make_parser.add_argument("--duration", type=int, default=45)
+    make_parser.add_argument("--duration", type=int, default=180, help="target seconds, minimum 180")
     make_parser.add_argument("--preview", action="store_true", help="half-size low-bitrate preview")
     make_parser.add_argument("--aspects", default="9x16,16x9", help="comma list: 9x16, 16x9")
     make_parser.add_argument("--out", default="./outputs")
