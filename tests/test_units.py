@@ -33,20 +33,31 @@ def _evidence(count: int = 4) -> Evidence:
     ])
 
 
+# At 1.3x narration a 180s cut needs roughly 1080 characters, so fixtures that are
+# expected to pass carry real density; short fixtures are reserved for the density test.
+FILLER = (
+    "瑞利散射让波长短的蓝光向四面八方散开，而红光继续直行，人眼顺着视线看过去，"
+    "收到的散射光里蓝光占优势，于是整片天空显出均匀的蓝色。"
+)
+
+
 def _scenes(count: int, evidence: Evidence) -> list[dict]:
     ids = [item.id for item in evidence.items]
-    scenes = [{"layout": "hook", "voiceover": "开场把问题讲清楚，我们从最基础的散射开始。",
+    scenes = [{"layout": "hook",
+               "voiceover": "开场把问题讲清楚：为什么抬头看到的是蓝色，而不是紫色。" + FILLER,
                "on_screen": "开场问题", "evidence_ids": [ids[0]], "keywords": ["散射", "基础"]}]
-    styles = ["magazine", "card", "immersive", "split", "kinetic"]
+    styles = ["magazine", "card", "immersive", "split", "kinetic",
+              "echo", "banner", "chapter", "press", "glow"]
     for index in range(1, count - 1):
         scenes.append({
             "layout": styles[index % len(styles)],
-            "voiceover": f"第{index}个要点：这一句用来验证画面与字幕的绑定关系是否正确。",
+            "voiceover": f"第{index}个要点，这一句用来验证画面与字幕的绑定关系是否正确。" + FILLER,
             "on_screen": f"要点 {index}",
             "evidence_ids": [ids[index % len(ids)]],
             "keywords": ["要点", f"{index}"],
         })
-    scenes.append({"layout": "summary", "voiceover": "以上内容都能在原文里核对。",
+    scenes.append({"layout": "summary",
+                   "voiceover": "以上每一条都能在原文里逐句核对，这里只做归纳不做延伸。" + FILLER,
                    "on_screen": "逐条可核对", "evidence_ids": []})
     return scenes
 
@@ -72,8 +83,9 @@ def test_scene_id_pattern():
         Scene(id="scene1", voiceover="abc", on_screen="x")
 
 
-def test_style_names_are_the_five_layouts():
-    for style in ("magazine", "card", "immersive", "split", "kinetic"):
+def test_style_names_are_the_ten_layouts():
+    for style in ("magazine", "card", "immersive", "split", "kinetic",
+                  "echo", "banner", "chapter", "press", "glow"):
         scene = Scene(id="s01", layout=style, voiceover="一句测试旁白", on_screen="画面")
         assert scene.layout == style
 
@@ -249,6 +261,24 @@ def test_prepared_loads_combined_and_split_files(tmp_path):
     evidence2, board2 = prepared.load(split)
     assert len(evidence2.items) == len(loaded_evidence.items)
     assert len(board2.scenes) == MIN_SCENES
+
+
+def test_prepared_rejects_a_board_that_would_be_padded():
+    """A script that cannot fill the runtime must be refused, not stretched with stills."""
+    evidence = _evidence()
+    lean = _scenes(MIN_SCENES, evidence)
+    for scene in lean:
+        scene["voiceover"] = "这一句明显太短，十个字出头。"
+    board = prepared.parse_scenes(lean, evidence)  # structure is fine, density is not
+    with pytest.raises(prepared.PreparedError) as error:
+        prepared.check_density(board)
+    assert "more needed" in str(error.value)
+
+
+def test_prepared_density_allows_a_dense_board():
+    evidence = _evidence()
+    board = prepared.parse_scenes(_scenes(MIN_SCENES, evidence), evidence)
+    prepared.check_density(board)  # must not raise
 
 
 def test_prepared_evidence_needs_a_real_url():
