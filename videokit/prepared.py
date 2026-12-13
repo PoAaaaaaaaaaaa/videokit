@@ -143,7 +143,8 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
         payload = json.loads(directory.read_text(encoding="utf-8"))
         evidence = parse_evidence(_field(payload, "evidence"))
         board = parse_scenes(_field(payload, "scenes"), evidence)
-        check_density(board)
+        board.title = str(payload.get("topic") or board.title)[:60]
+        check_density(board, int(payload.get("duration", MIN_DURATION)))
         return evidence, board
     for name in ("job.json", "script.json"):
         candidate = directory / name
@@ -151,7 +152,8 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
             payload = json.loads(candidate.read_text(encoding="utf-8"))
             evidence = parse_evidence(_field(payload, "evidence"))
             board = parse_scenes(_field(payload, "scenes"), evidence)
-            check_density(board)
+            board.title = str(payload.get("topic") or board.title)[:60]
+            check_density(board, int(payload.get("duration", MIN_DURATION)))
             return evidence, board
     evidence_path = directory / "evidence.json"
     storyboard_path = directory / "storyboard.json"
