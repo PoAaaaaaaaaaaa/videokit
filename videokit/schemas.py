@@ -8,9 +8,11 @@ from pydantic import BaseModel, Field, field_validator
 
 Aspect = Literal["9x16", "16x9"]
 
-# Five visual styles the assistant chooses per scene; hook/summary are fixed roles.
-ContentLayout = Literal["magazine", "card", "immersive", "split", "kinetic"]
-Layout = Literal["hook", "summary", "magazine", "card", "immersive", "split", "kinetic"]
+# Ten visual styles the assistant chooses per scene; hook/summary are fixed roles.
+ContentLayout = Literal["magazine", "card", "immersive", "split", "kinetic",
+                        "echo", "banner", "chapter", "press", "glow"]
+Layout = Literal["hook", "summary", "magazine", "card", "immersive", "split", "kinetic",
+                 "echo", "banner", "chapter", "press", "glow"]
 
 MIN_DURATION = 180
 MAX_DURATION = 600
