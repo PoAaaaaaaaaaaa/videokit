@@ -52,7 +52,10 @@ def _prepared_topic(path: str | None) -> str:
         return ""
     import json
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        candidate = Path(path)
+        if candidate.is_dir():
+            candidate = next((candidate / name for name in ("job.json", "script.json", "storyboard.json") if (candidate / name).is_file()), candidate / "job.json")
+        payload = json.loads(candidate.read_text(encoding="utf-8"))
     except Exception:
         return ""
     topic = str(payload.get("topic") or "").strip()
