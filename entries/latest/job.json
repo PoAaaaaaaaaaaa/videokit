@@ -1,64 +1,48 @@
 {
-  "topic": "GitHub 是什么：从代码仓库到 AI 时代的开发者平台",
+  "topic": "GitHub 到底是什么：从一次提交到 2.25 亿开发者的协作系统",
   "evidence": [
     {
-      "id": "about",
+      "id": "e1",
       "url": "https://github.com/about",
-      "quote": "The complete developer platform to build, scale, and deliver secure software.",
-      "title": "GitHub · Let's build from here",
+      "quote": "225M+ Developers / 4M+ Organizations / 800M+ Repositories / 90% Fortune 100",
+      "title": "Let's build from here · About GitHub",
       "site": "github.com",
       "first_party": false
     },
     {
-      "id": "about_stats",
-      "url": "https://github.com/about",
-      "quote": "225M+ Developers",
-      "title": "GitHub 官方首页数据",
-      "site": "github.com",
-      "first_party": false
-    },
-    {
-      "id": "history",
-      "url": "https://github.blog/news-insights/the-library/ten-years-of-code/",
-      "quote": "On this day 10 years ago, GitHub officially went live.",
-      "title": "Thank you for 10 years",
-      "site": "The GitHub Blog",
-      "first_party": false
-    },
-    {
-      "id": "acquire",
-      "url": "https://news.microsoft.com/source/2018/06/04/microsoft-to-acquire-github-for-7-5-billion/",
-      "quote": "Microsoft will acquire GitHub for $7.5 billion in Microsoft stock.",
-      "title": "Microsoft to acquire GitHub for $7.5 billion",
-      "site": "Microsoft Source",
-      "first_party": false
-    },
-    {
-      "id": "whatis",
+      "id": "e2",
       "url": "https://docs.github.com/en/get-started/start-your-journey/what-is-github",
-      "quote": "GitHub is a platform for building software.",
+      "quote": "GitHub is a platform that supports your entire software development process, from planning work to deploying and operating software.",
       "title": "What is GitHub?",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "git",
+      "id": "e3",
       "url": "https://docs.github.com/en/get-started/using-git/about-git",
-      "quote": "Git is the most popular distributed version control system.",
+      "quote": "GitHub builds on Git by hosting your Git projects, called repositories, in the cloud, as well as adding planning and collaboration tools that make it easier for teams to work together.",
       "title": "About Git",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "repo",
-      "url": "https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories",
-      "quote": "A repository contains all of your code, your files, and each file's revision history.",
+      "id": "e4",
+      "url": "https://docs.github.com/en/get-started/using-git/about-git",
+      "quote": "A repository, or Git project, encompasses the entire collection of files and folders associated with a project, along with each file's revision history.",
       "title": "About repositories",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "flow",
+      "id": "e5",
+      "url": "https://docs.github.com/en/get-started/using-git/about-git",
+      "quote": "In a distributed version control system, every developer has a full copy of the project and project history.",
+      "title": "Distributed version control",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e6",
       "url": "https://docs.github.com/en/get-started/using-github/github-flow",
       "quote": "GitHub flow is a lightweight, branch-based workflow.",
       "title": "GitHub flow",
@@ -66,15 +50,15 @@
       "first_party": false
     },
     {
-      "id": "pr",
+      "id": "e7",
       "url": "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-pull-requests",
-      "quote": "Pull requests are proposals to merge code changes into a project.",
+      "quote": "Pull requests are proposals to merge code changes into a project. A pull request is GitHub's key collaboration feature, letting you discuss and review changes before merging them.",
       "title": "Pull requests",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "issues",
+      "id": "e8",
       "url": "https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issues",
       "quote": "You can create issues in your repository to plan, discuss, and track work.",
       "title": "About issues",
@@ -82,23 +66,23 @@
       "first_party": false
     },
     {
-      "id": "projects",
-      "url": "https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects",
-      "quote": "A project is an adaptable table, board, and roadmap",
-      "title": "About Projects",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "actions",
+      "id": "e9",
       "url": "https://docs.github.com/en/actions/get-started/understand-github-actions",
-      "quote": "GitHub Actions is a continuous integration and continuous delivery (CI/CD) platform",
+      "quote": "GitHub Actions is a continuous integration and continuous delivery (CI/CD) platform that allows you to automate your build, test, and deployment pipeline.",
       "title": "Understanding GitHub Actions",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "copilot",
+      "id": "e10",
+      "url": "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages",
+      "quote": "GitHub Pages is a static site hosting service that takes HTML, CSS, and JavaScript files straight from a repository on GitHub, optionally runs the files through a build process, and publishes a website.",
+      "title": "What is GitHub Pages?",
+      "site": "GitHub Docs",
+      "first_party": false
+    },
+    {
+      "id": "e11",
       "url": "https://docs.github.com/en/copilot/get-started/what-is-github-copilot",
       "quote": "GitHub Copilot is an AI assistant that helps you write, understand, and ship software.",
       "title": "About GitHub Copilot",
@@ -106,91 +90,80 @@
       "first_party": false
     },
     {
-      "id": "pages",
-      "url": "https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages",
-      "quote": "GitHub Pages is a static site hosting service",
-      "title": "What is GitHub Pages?",
+      "id": "e12",
+      "url": "https://docs.github.com/en/get-started/learning-about-github/githubs-plans",
+      "quote": "With GitHub Free for personal accounts, you can work with unlimited collaborators on unlimited public repositories with a full feature set, and on unlimited private repositories with a limited feature set.",
+      "title": "About GitHub's plans",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "codespaces",
-      "url": "https://docs.github.com/en/codespaces/overview",
-      "quote": "A codespace is a development environment that's hosted in the cloud.",
-      "title": "What are GitHub Codespaces?",
+      "id": "e13",
+      "url": "https://github.com/pricing",
+      "quote": "Free $0 USD — Unlimited public/private repositories, 2,000 CI/CD minutes/month, 500MB of Packages storage",
+      "title": "Plans & Pricing",
+      "site": "github.com",
+      "first_party": false
+    },
+    {
+      "id": "e14",
+      "url": "https://github.blog/news-insights/octoverse/octoverse-2026/",
+      "quote": "Developers pushed code to GitHub 17.9 billion times in the past 12 months, more than in 2024 and 2025 combined.",
+      "title": "Octoverse 2026",
+      "site": "The GitHub Blog",
+      "published": "2026-10-28",
+      "first_party": false
+    },
+    {
+      "id": "e15",
+      "url": "https://github.blog/news-insights/octoverse/octoverse-2026/",
+      "quote": "As of September, developers start more than 40% of pull requests with an agent. In March, it was 17%.",
+      "title": "Octoverse 2026 · agentic pull requests",
+      "site": "The GitHub Blog",
+      "published": "2026-10-28",
+      "first_party": false
+    },
+    {
+      "id": "e16",
+      "url": "https://github.blog/news-insights/octoverse/octoverse-2026/",
+      "quote": "GitHub Actions ran a job 1,440 times every second this year.",
+      "title": "Octoverse 2026 · Actions throughput",
+      "site": "The GitHub Blog",
+      "published": "2026-10-28",
+      "first_party": false
+    },
+    {
+      "id": "e17",
+      "url": "https://news.microsoft.com/2018/06/04/microsoft-to-acquire-github-for-7-5-billion/",
+      "quote": "Microsoft will acquire GitHub for $7.5 billion in Microsoft stock.",
+      "title": "Microsoft to acquire GitHub for $7.5 billion",
+      "site": "Microsoft Source",
+      "published": "2018-06-04",
+      "first_party": false
+    },
+    {
+      "id": "e18",
+      "url": "https://news.microsoft.com/2018/06/04/microsoft-to-acquire-github-for-7-5-billion/",
+      "quote": "the world's leading software development platform where more than 28 million developers learn, share and collaborate to create the future",
+      "title": "Microsoft to acquire GitHub for $7.5 billion",
+      "site": "Microsoft Source",
+      "published": "2018-06-04",
+      "first_party": false
+    },
+    {
+      "id": "e19",
+      "url": "https://docs.github.com/en/get-started/learning-about-github/githubs-plans",
+      "quote": "120 GitHub Codespaces core hours per month / 15 GB GitHub Codespaces storage per month",
+      "title": "Codespaces included usage",
       "site": "GitHub Docs",
       "first_party": false
     },
     {
-      "id": "packages",
-      "url": "https://docs.github.com/en/packages/learn-github-packages/introduction-to-github-packages",
-      "quote": "GitHub Packages is a software package hosting service",
-      "title": "Introduction to GitHub Packages",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "dependabot",
+      "id": "e20",
       "url": "https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts",
       "quote": "Dependabot alerts help you find and fix vulnerable dependencies before they become security risks.",
       "title": "Dependabot alerts",
       "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "ghas",
-      "url": "https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security",
-      "quote": "GitHub Secret Protection, which includes features that help you detect and prevent secret leaks",
-      "title": "About GitHub Advanced Security",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "plans",
-      "url": "https://docs.github.com/en/get-started/learning-about-github/githubs-plans",
-      "quote": "you can work with unlimited collaborators on unlimited public repositories with a full feature set",
-      "title": "GitHub's plans",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "education",
-      "url": "https://docs.github.com/en/education/about-github-education/github-education-for-students/about-github-education-for-students",
-      "quote": "Verified students get free access to Copilot and its premium features.",
-      "title": "GitHub Education for students",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "accounts",
-      "url": "https://docs.github.com/en/get-started/learning-about-github/types-of-github-accounts",
-      "quote": "There are three types of accounts on GitHub.",
-      "title": "Types of GitHub accounts",
-      "site": "GitHub Docs",
-      "first_party": false
-    },
-    {
-      "id": "octo_growth",
-      "url": "https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/",
-      "quote": "Every second, more than one new developer on average joined GitHub—over 36 million in the past year.",
-      "title": "Octoverse 2025",
-      "site": "The GitHub Blog",
-      "first_party": false
-    },
-    {
-      "id": "octo_lang",
-      "url": "https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/",
-      "quote": "TypeScript overtook both Python and JavaScript in August 2025 to become the most used language on GitHub",
-      "title": "Octoverse 2025 · 语言变化",
-      "site": "The GitHub Blog",
-      "first_party": false
-    },
-    {
-      "id": "octo_activity",
-      "url": "https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/",
-      "quote": "Developers created more than 230 new repositories every minute, merged 43.2 million pull requests on average each month",
-      "title": "Octoverse 2025 · 活动量",
-      "site": "The GitHub Blog",
       "first_party": false
     }
   ],
@@ -198,11 +171,12 @@
     {
       "id": "s01",
       "layout": "hook",
-      "voiceover": "平均每一秒，就有超过一位新开发者加入 GitHub。这个网站，凭什么成了全世界写代码的人绕不开的地方？",
-      "on_screen": "每秒 > 1 位新开发者",
+      "voiceover": "两亿两千五百万开发者，八亿个代码仓库。它们都在同一个网站上，做同一件事：把改动记下来，交给别人看。",
+      "on_screen": "8 亿仓库，只为一件事",
       "keywords": [
-        "每秒一位",
-        "开发者平台"
+        "225M",
+        "800M",
+        "GitHub"
       ],
       "visual": {
         "kind": "builtin_diagram",
@@ -210,331 +184,17 @@
         "labels": []
       },
       "evidence_ids": [
-        "octo_growth",
-        "about"
+        "e1"
       ]
     },
     {
       "id": "s02",
-      "layout": "split",
-      "voiceover": "先分清一件事：Git 是分布式的版本控制工具，GitHub 是把仓库搬上云端、再补上协作那一层的平台。",
-      "on_screen": "Git = 工具 / GitHub = 平台",
+      "layout": "kinetic",
+      "voiceover": "先拆掉一个最常见的误会：Git 和 GitHub，并不是同一个东西。一个在本地运行，一个在云端托管。",
+      "on_screen": "Git ≠ GitHub",
       "keywords": [
         "Git",
         "GitHub"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "split",
-        "labels": []
-      },
-      "evidence_ids": [
-        "git",
-        "whatis"
-      ]
-    },
-    {
-      "id": "s03",
-      "layout": "card",
-      "voiceover": "官方数字是两亿两千五百万开发者、四百万个组织、八亿个仓库，财富一百强里有九成在用。",
-      "on_screen": "225M+ 开发者 / 800M+ 仓库",
-      "keywords": [
-        "225M",
-        "800M"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "card",
-        "labels": []
-      },
-      "evidence_ids": [
-        "about_stats"
-      ]
-    },
-    {
-      "id": "s04",
-      "layout": "magazine",
-      "voiceover": "它诞生得很朴素。二零零八年四月十日上线，最初的目标只有一句：让用 Git 的人更容易一起做项目。",
-      "on_screen": "2008.04.10 正式上线",
-      "keywords": [
-        "2008",
-        "上线"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "history"
-      ]
-    },
-    {
-      "id": "s05",
-      "layout": "magazine",
-      "voiceover": "十年后的二零一八年六月，微软以七十五亿美元股票收购它，之后它仍作为独立平台运营。",
-      "on_screen": "2018 · 微软 75 亿美元收购",
-      "keywords": [
-        "微软",
-        "75 亿美元"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "acquire"
-      ]
-    },
-    {
-      "id": "s06",
-      "layout": "magazine",
-      "voiceover": "核心单位是仓库，装着代码，也装着每个文件的完整修订历史；因为分布式，本地还有一份副本。",
-      "on_screen": "代码 + 每个文件的修订历史",
-      "keywords": [
-        "Reposito",
-        "完整历史"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "repo"
-      ]
-    },
-    {
-      "id": "s07",
-      "layout": "card",
-      "voiceover": "日常四步就够了：clone 把项目拉下来，add 暂存，commit 拍一张快照，push 推回远端。",
-      "on_screen": "clone → add → commit → push",
-      "keywords": [
-        "clone",
-        "commit",
-        "push"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "card",
-        "labels": []
-      },
-      "evidence_ids": [
-        "git"
-      ]
-    },
-    {
-      "id": "s08",
-      "layout": "magazine",
-      "voiceover": "团队协作靠 GitHub Flow：建分支、改代码、开 Pull Request、评审、合并、删分支，六个动作一条闭环。",
-      "on_screen": "branch → PR → review → merge",
-      "keywords": [
-        "GitHub F",
-        "分支"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "flow"
-      ]
-    },
-    {
-      "id": "s09",
-      "layout": "magazine",
-      "voiceover": "Pull Request 是灵魂：一份变更提案，把差异、讨论、评审和自动检查放在同一个页面。",
-      "on_screen": "差异 + 讨论 + 检查",
-      "keywords": [
-        "Pull Req",
-        "变更提案"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "pr"
-      ]
-    },
-    {
-      "id": "s10",
-      "layout": "split",
-      "voiceover": "Issue 负责记事情，bug、想法、任务都能开一条，还能挂上子任务、依赖关系和里程碑。",
-      "on_screen": "Issue = 可追踪工作项",
-      "keywords": [
-        "Issue",
-        "追踪"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "split",
-        "labels": []
-      },
-      "evidence_ids": [
-        "issues"
-      ]
-    },
-    {
-      "id": "s11",
-      "layout": "magazine",
-      "voiceover": "Projects 把这些条目变成看得见的计划：同一批数据，可以切成表格、看板，或者路线图。",
-      "on_screen": "Table / Board / Roadmap",
-      "keywords": [
-        "Projects",
-        "看板"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "projects"
-      ]
-    },
-    {
-      "id": "s12",
-      "layout": "magazine",
-      "voiceover": "重复劳动交给 Actions：workflows 目录下的 YAML 文件，由仓库事件触发，在 runner 上逐步执行。",
-      "on_screen": ".github/workflows/*.yml",
-      "keywords": [
-        "Actions",
-        "YAML"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "actions"
-      ]
-    },
-    {
-      "id": "s13",
-      "layout": "card",
-      "voiceover": "二零二五年，每分钟新建两百三十多个仓库，每月合并四千三百二十万个 PR，全年提交接近十亿次。",
-      "on_screen": "每月 43.2M PR / 全年 9.86 亿提交",
-      "keywords": [
-        "43.2M",
-        "9.86 亿"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "card",
-        "labels": []
-      },
-      "evidence_ids": [
-        "octo_activity"
-      ]
-    },
-    {
-      "id": "s14",
-      "layout": "split",
-      "voiceover": "Copilot 则把 AI 放进了这条流水线：写的时候给补全，看不懂时给解释，甚至能直接开一个 PR。",
-      "on_screen": "补全 / 理解 / 评审 / 代理",
-      "keywords": [
-        "Copilot",
-        "AI"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "split",
-        "labels": []
-      },
-      "evidence_ids": [
-        "copilot"
-      ]
-    },
-    {
-      "id": "s15",
-      "layout": "magazine",
-      "voiceover": "不想配环境就开 Codespaces，在云端容器里直接写；写完用 Pages，把前端文件变成网站。",
-      "on_screen": "云端容器 / 静态网站",
-      "keywords": [
-        "Codespac",
-        "Pages"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "magazine",
-        "labels": []
-      },
-      "evidence_ids": [
-        "codespaces",
-        "pages"
-      ]
-    },
-    {
-      "id": "s16",
-      "layout": "card",
-      "voiceover": "Packages 负责发依赖：npm、Maven、Gradle、NuGet，还有托管 Docker 镜像的容器仓库。",
-      "on_screen": "npm / Maven / NuGet / Docker",
-      "keywords": [
-        "Packages",
-        "镜像"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "card",
-        "labels": []
-      },
-      "evidence_ids": [
-        "packages"
-      ]
-    },
-    {
-      "id": "s17",
-      "layout": "split",
-      "voiceover": "安全不是附加项。Dependabot 盯依赖漏洞，CodeQL 扫代码，密钥扫描把泄露挡在提交之前。",
-      "on_screen": "依赖告警 / 代码扫描 / 密钥保护",
-      "keywords": [
-        "Dependab",
-        "CodeQL"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "split",
-        "labels": []
-      },
-      "evidence_ids": [
-        "dependabot",
-        "ghas"
-      ]
-    },
-    {
-      "id": "s18",
-      "layout": "card",
-      "voiceover": "账号分个人、组织、企业三层；公开仓库无限协作，学生认证后 Copilot 和 Codespaces 都免费。",
-      "on_screen": "个人 / 组织 / 企业",
-      "keywords": [
-        "账号",
-        "免费",
-        "学生"
-      ],
-      "visual": {
-        "kind": "builtin_diagram",
-        "key": "card",
-        "labels": []
-      },
-      "evidence_ids": [
-        "accounts",
-        "plans",
-        "education"
-      ]
-    },
-    {
-      "id": "s19",
-      "layout": "kinetic",
-      "voiceover": "二零二五年八月，TypeScript 第一次超过 Python 和 JavaScript，成为使用最多的语言。",
-      "on_screen": "2025.08 TypeScript 登顶",
-      "keywords": [
-        "TypeScri",
-        "语言榜"
       ],
       "visual": {
         "kind": "builtin_diagram",
@@ -542,17 +202,434 @@
         "labels": []
       },
       "evidence_ids": [
-        "octo_lang"
+        "e3"
+      ]
+    },
+    {
+      "id": "s03",
+      "layout": "split",
+      "voiceover": "Git 是版本控制系统，它把项目代码和完整历史复制到每一台机器；GitHub 把这些仓库托管到云端，再叠加协作与自动化。",
+      "on_screen": "Git = 版本控制 / GitHub = 云端协作",
+      "keywords": [
+        "版本控制",
+        "云端协作"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e3",
+        "e5"
+      ]
+    },
+    {
+      "id": "s04",
+      "layout": "magazine",
+      "voiceover": "今天的规模是这样的：两亿两千五百万开发者，四百万个组织，八亿个仓库，财富一百强里九成都在用。",
+      "on_screen": "225M / 4M / 800M / 90%",
+      "keywords": [
+        "规模",
+        "Fortune "
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "magazine",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e1"
+      ]
+    },
+    {
+      "id": "s05",
+      "layout": "card",
+      "voiceover": "最小单位叫仓库。一个仓库，是项目的全部文件，加上每个文件的修订历史；代码、文档、配置都在里面。",
+      "on_screen": "Repository = 文件 + 修订历史",
+      "keywords": [
+        "仓库",
+        "修订历史"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e4"
+      ]
+    },
+    {
+      "id": "s06",
+      "layout": "immersive",
+      "voiceover": "这份历史不是模糊的时间线，而是一串快照。每一次提交，就是给整个项目拍一张照片，还附上是谁、什么时候、为什么改。",
+      "on_screen": "commit = 一次快门",
+      "keywords": [
+        "commit",
+        "快照"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "immersive",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e4"
+      ]
+    },
+    {
+      "id": "s07",
+      "layout": "split",
+      "voiceover": "分支让修改变得安全。从主线切一条出来，随便改、随便试，主线一行都不会被动；改坏了，删掉就好。",
+      "on_screen": "branch = 安全的试验场",
+      "keywords": [
+        "分支",
+        "隔离"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e6"
+      ]
+    },
+    {
+      "id": "s08",
+      "layout": "kinetic",
+      "voiceover": "官方把这套动作压成六步：建分支、改代码、提交、开 Pull Request、评审、合并，最后删掉分支。",
+      "on_screen": "分支 → 修改 → 提交 → PR → 评审 → 合并",
+      "keywords": [
+        "GitHub f",
+        "六步"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "kinetic",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e6"
+      ]
+    },
+    {
+      "id": "s09",
+      "layout": "card",
+      "voiceover": "Pull Request 是整个平台的心脏。它本质上就是一句话：我改好了，请你看看能不能合进去。",
+      "on_screen": "PR = 我改好了，请看",
+      "keywords": [
+        "Pull Req",
+        "提案"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e7"
+      ]
+    },
+    {
+      "id": "s10",
+      "layout": "split",
+      "voiceover": "一个 PR 里塞着评审需要的全部上下文：对话与评论、逐次提交、自动检查结果、逐行差异，还有安全发现。",
+      "on_screen": "对话 / 提交 / 检查 / diff",
+      "keywords": [
+        "评审上下文",
+        "diff"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e7"
+      ]
+    },
+    {
+      "id": "s11",
+      "layout": "magazine",
+      "voiceover": "评审在这里是一种文化。有的仓库强制要求批准才能合并，分支保护会直接挡住不合格的改动。质量靠规则，不靠自觉。",
+      "on_screen": "质量靠规则，不靠自觉",
+      "keywords": [
+        "Code Rev",
+        "分支保护"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "magazine",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e7"
+      ]
+    },
+    {
+      "id": "s12",
+      "layout": "card",
+      "voiceover": "写代码之前先有计划。Issue 就是那张能被讨论、被指派、被追踪的工单：bug、需求、想法，都能开一张。",
+      "on_screen": "Issue = 可讨论的工单",
+      "keywords": [
+        "Issues",
+        "计划"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e8"
+      ]
+    },
+    {
+      "id": "s13",
+      "layout": "split",
+      "voiceover": "Issue 还能拆子任务、设依赖、打标签、挂里程碑，再被 Projects 拉成看板。大项目就这样被拆成可执行的碎片。",
+      "on_screen": "Issue → 子任务 → Projects",
+      "keywords": [
+        "子任务",
+        "Projects"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e8"
+      ]
+    },
+    {
+      "id": "s14",
+      "layout": "kinetic",
+      "voiceover": "真正让 GitHub 从代码托管变成平台的，是 Actions：一整套持续集成与持续交付的自动化。",
+      "on_screen": "Actions = CI/CD",
+      "keywords": [
+        "Actions",
+        "CI/CD"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "kinetic",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e9"
+      ]
+    },
+    {
+      "id": "s15",
+      "layout": "card",
+      "voiceover": "五个词就能说清：工作流是仓库里的 YAML 文件，事件负责触发，作业跑在 runner 上，步骤按顺序执行，动作可以复用。",
+      "on_screen": "workflow / event / job / step / action",
+      "keywords": [
+        "YAML",
+        "runner"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e9"
+      ]
+    },
+    {
+      "id": "s16",
+      "layout": "immersive",
+      "voiceover": "二〇二六年，它每一秒执行一千四百四十个作业，一天一亿两千四百万次，是上一年的三倍多。",
+      "on_screen": "1,440 jobs / 秒",
+      "keywords": [
+        "1440",
+        "自动化"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "immersive",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e16"
+      ]
+    },
+    {
+      "id": "s17",
+      "layout": "split",
+      "voiceover": "不想配环境？Codespaces 直接在云端开一台配好的开发机，浏览器里就能写；免费账户每月还有一百二十个核心小时。",
+      "on_screen": "Codespaces · 120 核心小时/月",
+      "keywords": [
+        "Codespac",
+        "云端环境"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e19"
+      ]
+    },
+    {
+      "id": "s18",
+      "layout": "card",
+      "voiceover": "想发布？Pages 把仓库里的 HTML、CSS、JavaScript 直接变成网站。个人主页、项目文档，甚至救灾公告，都能挂上去。",
+      "on_screen": "Pages = 仓库即网站",
+      "keywords": [
+        "Pages",
+        "静态站点"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e10"
+      ]
+    },
+    {
+      "id": "s19",
+      "layout": "magazine",
+      "voiceover": "开源那一套靠两个动作运转：fork，把项目复制到自己名下；pull request，把改动提回原项目。",
+      "on_screen": "fork → 修改 → pull request",
+      "keywords": [
+        "fork",
+        "开源"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "magazine",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e7"
       ]
     },
     {
       "id": "s20",
+      "layout": "kinetic",
+      "voiceover": "二〇一八年，微软用七十五亿美元的股票买下 GitHub。当时它是两千八百万开发者的家，今天这个数字是两亿两千五百万。",
+      "on_screen": "2018 · $7.5B · 28M → 225M",
+      "keywords": [
+        "微软",
+        "收购"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "kinetic",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e17",
+        "e18"
+      ]
+    },
+    {
+      "id": "s21",
+      "layout": "card",
+      "voiceover": "然后是这一轮最大的变量：Copilot。它不只是补全代码，而是能读懂仓库、给出方案、改文件、跑测试。",
+      "on_screen": "Copilot = 会读仓库的 AI",
+      "keywords": [
+        "Copilot",
+        "AI"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e11"
+      ]
+    },
+    {
+      "id": "s22",
+      "layout": "split",
+      "voiceover": "今年三月，百分之十七的 PR 由 agent 发起；到九月，超过四成。工作方式变了：先指挥，再评审。",
+      "on_screen": "17% → 40%+ PR 由 agent 发起",
+      "keywords": [
+        "agent",
+        "PR"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e15"
+      ]
+    },
+    {
+      "id": "s23",
+      "layout": "magazine",
+      "voiceover": "安全也不是事后才补。Dependabot 盯着依赖树，某个包被披露漏洞，就开告警、提 PR、帮你升级。",
+      "on_screen": "Dependabot · 依赖漏洞自动修",
+      "keywords": [
+        "Dependab",
+        "依赖安全"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "magazine",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e20"
+      ]
+    },
+    {
+      "id": "s24",
+      "layout": "card",
+      "voiceover": "价格分三档：个人免费，团队每人每月四美元，企业每人每月二十一美元；公开仓库的 Actions 分钟数全部免费。",
+      "on_screen": "$0 / $4 / $21",
+      "keywords": [
+        "定价",
+        "免费"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "card",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e13"
+      ]
+    },
+    {
+      "id": "s25",
+      "layout": "split",
+      "voiceover": "免费账户也不是玩具：无限公开与私有仓库、每月两千分钟 CI、五百兆包存储；学生还能免费用 Copilot。",
+      "on_screen": "2,000 分钟 CI · 500MB 包存储",
+      "keywords": [
+        "免费额度",
+        "学生"
+      ],
+      "visual": {
+        "kind": "builtin_diagram",
+        "key": "split",
+        "labels": []
+      },
+      "evidence_ids": [
+        "e12",
+        "e13"
+      ]
+    },
+    {
+      "id": "s26",
       "layout": "summary",
-      "voiceover": "所以 GitHub 既是代码托管，也是协作流程、自动化的执行场，以及今天 AI 写代码的入口。",
-      "on_screen": "托管 · 协作 · 自动化 · AI",
+      "voiceover": "所以 GitHub 是什么？一个用 Git 记录历史的云端仓库，一套以 Pull Request 为中心的协作规则，一层接进测试、部署、安全与 AI 的自动化底座。",
+      "on_screen": "一个账号，一个仓库",
       "keywords": [
         "总结",
-        "平台"
+        "开始"
       ],
       "visual": {
         "kind": "builtin_diagram",
@@ -560,8 +637,10 @@
         "labels": []
       },
       "evidence_ids": [
-        "whatis",
-        "about"
+        "e2",
+        "e3",
+        "e7",
+        "e9"
       ]
     }
   ]
