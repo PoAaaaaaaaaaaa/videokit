@@ -1,0 +1,496 @@
+{
+  "topic": "iDroid：安卓运行iOS的原理与现实边界",
+  "duration": 250,
+  "aspects": [
+    "9x16",
+    "16x9"
+  ],
+  "evidence": [
+    {
+      "id": "overview",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively on your phone's arm64 CPU, inside an ordinary app, without root or flashing.",
+      "title": "iDroid 官方介绍",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "kernel",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "There is no CPU emulation and no hypervisor: a small program, ikernel, stands in for Apple's XNU kernel. Every system call iOS makes is intercepted via seccomp and answered by ikernel (BSD calls, Mach IPC, IOKit, and more).",
+      "title": "内核兼容层",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "process",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/docs/architecture.md",
+      "quote": "Each iOS process is a Linux process, created by fork. The kernel state shared across processes lives in a single shared memory arena. Every iOS process is a child of the app's process, with its UID, inside its sandbox.",
+      "title": "进程与沙盒",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "gpu",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "On supported GPUs, Metal is translated to Vulkan through reims-vgpu and metal2vulkan, with CPU rendering as fallback. Hardware-accelerated graphics (up to 120 FPS).",
+      "title": "图形转换",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "devices",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "The display, touch, volume keys, speaker, and motion sensors are exposed directly to iOS as its own devices.",
+      "title": "设备适配",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "hardware",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/KNOWN-ISSUES.md",
+      "quote": "LSE atomics: Older cores such as Cortex-A73/A53 lack them and will not be supported. 6 GB of memory for iOS, 8 GB recommended. Support for 4 GB is experimental. Android may stop iOS when memory runs low. 50 GB of free storage.",
+      "title": "硬件门槛",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "firmware",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "iDroid contains no Apple software: the app downloads the firmware directly from Apple's servers onto your device. Apple's software, under Apple's license; complying with that license is up to you.",
+      "title": "固件与许可",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "setup",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "Follow the first-run setup guide: Check device; Allow processes; Get firmware: downloads the required firmware (~11 GB, resumable) from Apple's servers, or lets you pick a local IPSW file already on your phone; Prepare: unpacks and prepares the firmware on the phone (about two minutes).",
+      "title": "首次准备流程",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "network",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/KNOWN-ISSUES.md",
+      "quote": "iOS shows Wi-Fi off and no cellular service. iOS reaches the Internet through Android's connection whatever these show: try a page in Safari. iOS has no cellular modem; showing Android's Wi-Fi in iOS is #235. No network in some apps, or in all of iOS: #210.",
+      "title": "网络能力与限制",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "apps",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "Share an .ipa file to iDroid or open it with Install in iOS to install unencrypted builds onto the Home Screen. (App Store downloads are encrypted and will not run.)",
+      "title": "应用安装范围",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "issues",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/KNOWN-ISSUES.md",
+      "quote": "Photos draws a photo black at full size (its thumbnail draws). Android's navigation gestures get in the way of iOS's swipe up from the bottom and its swipes down from the top. Some models fail the GPU check.",
+      "title": "已知兼容性问题",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "status",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/README.md",
+      "quote": "Work in progress. Expect rough edges and missing features. iDroid is an independent project, not affiliated with or endorsed by Apple or Google. iDroid is free software under the GNU General Public License.",
+      "title": "项目阶段与法律声明",
+      "site": "github.com",
+      "first_party": true
+    },
+    {
+      "id": "logs",
+      "url": "https://github.com/tiann/iDroid/blob/bde0c02d5e8afd1175e951329110c2388c5368f1/KNOWN-ISSUES.md",
+      "quote": "Long-press iDroid's icon → Settings → Share logs, after the problem and before opening the app again (each boot overwrites the log), and attach the ZIP file to a bug report.",
+      "title": "报告问题",
+      "site": "github.com",
+      "first_party": true
+    }
+  ],
+  "scenes": [
+    {
+      "layout": "hook",
+      "voiceover": "安卓手机真能运行苹果系统？这个叫iDroid的开源项目，不只是换个桌面。但先别急着把它当成另一台苹果手机。",
+      "on_screen": "安卓真的能运行iOS？",
+      "keywords": [
+        "iDroid",
+        "不只桌面",
+        "先看边界"
+      ],
+      "evidence_ids": [
+        "overview",
+        "status"
+      ]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "按官方介绍，它在普通安卓应用里运行苹果系统的用户空间，能进入主屏并启动应用，不需要刷机或获取超级权限。",
+      "on_screen": "普通应用里的iOS",
+      "keywords": [
+        "用户空间",
+        "主屏",
+        "无需刷机"
+      ],
+      "evidence_ids": [
+        "overview"
+      ]
+    },
+    {
+      "layout": "split",
+      "voiceover": "关键不是把安卓替换掉。宿主仍然是安卓，苹果程序运行在这个应用提供的环境中，两套界面并不代表两台手机。",
+      "on_screen": "不是把安卓刷成苹果",
+      "keywords": [
+        "安卓宿主",
+        "应用环境",
+        "不是替换"
+      ],
+      "evidence_ids": [
+        "overview",
+        "process"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "第一层原理是处理器架构。安卓旗舰和苹果手机都使用六十四位阿姆架构，让很多机器指令可以直接在处理器执行。",
+      "on_screen": "第一层：处理器执行",
+      "keywords": [
+        "ARM64",
+        "机器指令",
+        "直接执行"
+      ],
+      "evidence_ids": [
+        "kernel",
+        "overview"
+      ]
+    },
+    {
+      "layout": "kinetic",
+      "voiceover": "所以项目强调没有处理器模拟，也没有虚拟机监控器。它不是逐条翻译全部指令，而是把重点放在系统接口兼容上。",
+      "on_screen": "重点在系统接口兼容",
+      "keywords": [
+        "不做CPU模拟",
+        "接口兼容"
+      ],
+      "evidence_ids": [
+        "kernel"
+      ]
+    },
+    {
+      "layout": "chapter",
+      "voiceover": "但指令能执行，不代表程序就能正常生活。苹果应用还会请求进程、文件和图形服务，安卓不会天然理解这些请求。",
+      "on_screen": "指令相同不等于系统相同",
+      "keywords": [
+        "进程",
+        "文件",
+        "系统服务"
+      ],
+      "evidence_ids": [
+        "kernel",
+        "process"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "第二层就是项目自己的内核兼容程序。它接住苹果程序的系统调用，回应进程通信等请求，扮演苹果内核的接口角色。",
+      "on_screen": "第二层：内核兼容程序",
+      "keywords": [
+        "ikernel",
+        "系统调用",
+        "进程通信"
+      ],
+      "evidence_ids": [
+        "kernel"
+      ]
+    },
+    {
+      "layout": "split",
+      "voiceover": "注意，扮演内核接口不等于加载苹果原版内核。项目的架构说明写得很清楚，每个苹果进程实际对应一个Linux进程。",
+      "on_screen": "接口兼容，不是原版内核",
+      "keywords": [
+        "接口角色",
+        "Linux进程"
+      ],
+      "evidence_ids": [
+        "process",
+        "kernel"
+      ]
+    },
+    {
+      "layout": "press",
+      "voiceover": "这些进程仍在应用沙盒里，沿用应用身份，并通过共享内存维持公共状态。所谓原生运行，也仍然需要这层适配。",
+      "on_screen": "原生执行也需要适配",
+      "keywords": [
+        "应用沙盒",
+        "共享内存",
+        "适配层"
+      ],
+      "evidence_ids": [
+        "process"
+      ]
+    },
+    {
+      "layout": "immersive",
+      "voiceover": "第三层是画面。苹果的图形接口叫Metal，安卓这边使用Vulkan。项目借助开源组件，在支持的显卡上完成转换。",
+      "on_screen": "第三层：图形接口转换",
+      "keywords": [
+        "Metal",
+        "Vulkan",
+        "图形转换"
+      ],
+      "evidence_ids": [
+        "gpu"
+      ]
+    },
+    {
+      "layout": "banner",
+      "voiceover": "官方写到最高一百二十帧，但这里有重要前提：显卡和驱动必须支持。这个数字不是对所有手机、所有应用的保证。",
+      "on_screen": "最高帧率不是普遍保证",
+      "keywords": [
+        "最高120帧",
+        "支持条件",
+        "不是保证"
+      ],
+      "evidence_ids": [
+        "gpu",
+        "issues"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "不满足图形加速条件时，还有处理器绘图的后备路线。因此，能进入桌面和能流畅使用复杂应用，是两个不同问题。",
+      "on_screen": "能启动，不等于都流畅",
+      "keywords": [
+        "CPU绘图",
+        "进入桌面",
+        "复杂应用"
+      ],
+      "evidence_ids": [
+        "gpu",
+        "issues"
+      ]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "触摸、音量键、扬声器和方向传感器也需要适配。项目把安卓设备的这些能力呈现给苹果系统，而不只是画一张屏幕。",
+      "on_screen": "不只是画出一个桌面",
+      "keywords": [
+        "触摸",
+        "声音",
+        "传感器"
+      ],
+      "evidence_ids": [
+        "devices"
+      ]
+    },
+    {
+      "layout": "chapter",
+      "voiceover": "接着看门槛。六十四位处理器只是起点，还需要特定原子指令支持。官方明确，一些老款核心并不在支持范围内。",
+      "on_screen": "硬件门槛先看指令集",
+      "keywords": [
+        "ARM64",
+        "LSE原子指令",
+        "老核心限制"
+      ],
+      "evidence_ids": [
+        "hardware"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "内存也不能忽略。文档写的是六吉字节起步，建议八吉字节，四吉字节支持仍属实验，内存不足可能被安卓停止运行。",
+      "on_screen": "建议8GB，低内存需谨慎",
+      "keywords": [
+        "6GB起步",
+        "8GB建议",
+        "实验支持"
+      ],
+      "evidence_ids": [
+        "hardware"
+      ]
+    },
+    {
+      "layout": "press",
+      "voiceover": "存储建议预留五十吉字节，因为固件下载、解包和运行环境都占空间。安装包能放下，并不等于首次准备能完成。",
+      "on_screen": "还要预留固件空间",
+      "keywords": [
+        "50GB空间",
+        "下载",
+        "解包"
+      ],
+      "evidence_ids": [
+        "hardware",
+        "setup"
+      ]
+    },
+    {
+      "layout": "split",
+      "voiceover": "首次向导还会检查内核与图形能力，并提示后台进程限制。先看检测结果，比照着别人的机型截图猜兼容性可靠。",
+      "on_screen": "先检测，不照搬机型结论",
+      "keywords": [
+        "内核",
+        "图形检测",
+        "后台限制"
+      ],
+      "evidence_ids": [
+        "setup",
+        "hardware"
+      ]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "苹果固件不是开源仓库自带的。官方说应用会从苹果服务器下载所需内容，也能导入本地固件，下载量约十一吉字节。",
+      "on_screen": "固件并不随仓库分发",
+      "keywords": [
+        "苹果服务器",
+        "本地固件",
+        "约11GB"
+      ],
+      "evidence_ids": [
+        "firmware",
+        "setup"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "因此要分清两份许可：项目代码开源，不代表苹果系统也变成开源。固件仍受苹果的软件许可约束，不能混为一谈。",
+      "on_screen": "开源代码不等于开源iOS",
+      "keywords": [
+        "代码许可",
+        "固件许可",
+        "两回事"
+      ],
+      "evidence_ids": [
+        "firmware",
+        "status"
+      ]
+    },
+    {
+      "layout": "chapter",
+      "voiceover": "最容易误解的是应用安装。官方目前支持导入未加密的应用包，并明确说应用商店下载的加密包不能直接运行。",
+      "on_screen": "应用包并非随便都能装",
+      "keywords": [
+        "未加密IPA",
+        "应用商店包",
+        "不能直接运行"
+      ],
+      "evidence_ids": [
+        "apps"
+      ]
+    },
+    {
+      "layout": "banner",
+      "voiceover": "所以不要听到能运行苹果系统，就推导出商店应用和大型游戏全都兼容。官方问题清单仍记录着具体应用和图形故障。",
+      "on_screen": "不能推导出全面兼容",
+      "keywords": [
+        "不是全兼容",
+        "应用故障",
+        "图形问题"
+      ],
+      "evidence_ids": [
+        "apps",
+        "issues"
+      ]
+    },
+    {
+      "layout": "split",
+      "voiceover": "网络也有反直觉的地方：苹果界面可能显示无线关闭、没有蜂窝服务，但应用仍可能通过安卓现有连接访问互联网。",
+      "on_screen": "网络图标不等于联网状态",
+      "keywords": [
+        "界面图标",
+        "安卓网络",
+        "共享连接"
+      ],
+      "evidence_ids": [
+        "network"
+      ]
+    },
+    {
+      "layout": "card",
+      "voiceover": "这并不是让安卓获得了苹果手机的蜂窝硬件。文档同时列着部分应用联网失败，实际能力仍要按应用逐项验证。",
+      "on_screen": "联网能力需要逐项验证",
+      "keywords": [
+        "没有蜂窝硬件",
+        "部分失败",
+        "逐项验证"
+      ],
+      "evidence_ids": [
+        "network"
+      ]
+    },
+    {
+      "layout": "press",
+      "voiceover": "照片全屏发黑、手势冲突和部分显卡检测失败，也都在已知问题里。观看演示时，别只盯着成功进入桌面的那一刻。",
+      "on_screen": "演示之外还要看问题清单",
+      "keywords": [
+        "照片显示",
+        "手势冲突",
+        "显卡限制"
+      ],
+      "evidence_ids": [
+        "issues"
+      ]
+    },
+    {
+      "layout": "magazine",
+      "voiceover": "想尝试，先读当前版本的问题清单，再让向导检查设备。遇到故障，及时导出日志，重开应用可能覆盖上次启动记录。",
+      "on_screen": "先查兼容，再保留日志",
+      "keywords": [
+        "问题清单",
+        "设备向导",
+        "及时导日志"
+      ],
+      "evidence_ids": [
+        "logs",
+        "setup"
+      ]
+    },
+    {
+      "layout": "immersive",
+      "voiceover": "项目仍在开发，而且不是苹果或谷歌官方产品。它更适合研究系统兼容技术，而不是承诺把任意安卓变成完整苹果手机。",
+      "on_screen": "系统兼容实验仍在进行",
+      "keywords": [
+        "开发中",
+        "独立项目",
+        "不作替代承诺"
+      ],
+      "evidence_ids": [
+        "status"
+      ]
+    },
+    {
+      "layout": "echo",
+      "voiceover": "本期依据官方说明、架构文档和已知问题整理，没有把演示宣传当成本机测试结果。后续更新，也应以项目当前文档为准。",
+      "on_screen": "文档解读，非装机实测",
+      "keywords": [
+        "官方资料",
+        "非本机实测",
+        "版本变化"
+      ],
+      "evidence_ids": [
+        "overview",
+        "status",
+        "issues"
+      ]
+    },
+    {
+      "layout": "summary",
+      "voiceover": "总结：指令直接执行，系统接口和图形负责适配，兼容性仍有边界。来源是项目官方仓库，完整链接见简介。",
+      "on_screen": "原生执行，兼容有边界",
+      "keywords": [
+        "直接执行",
+        "接口适配",
+        "兼容边界"
+      ],
+      "evidence_ids": [
+        "overview",
+        "kernel",
+        "gpu",
+        "status"
+      ]
+    }
+  ]
+}
