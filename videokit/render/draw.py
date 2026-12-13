@@ -1,4 +1,4 @@
-"""Frame composition: five editorial styles plus hook/summary, one engine for both aspects.
+"""Frame composition: ten editorial styles plus hook/summary, one engine for both aspects.
 
 The template owns typography, spacing and safe areas; the model only supplies the
 layout name, on-screen text, keywords and labels.
@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .fonts import load
 
@@ -47,6 +47,11 @@ class Palette:
     night: tuple[int, int, int] = (140, 154, 182)
     hairline: tuple[int, int, int] = (206, 200, 188)
     wash: tuple[int, int, int] = (238, 234, 225)
+
+
+# Styles that sit on the deep ground, and the ones that repaint per spoken keyword.
+DARK_STYLES = ("immersive", "kinetic", "echo", "chapter", "glow")
+STAGED_STYLES = ("immersive", "kinetic", "glow")
 
 
 class Layout:
@@ -300,6 +305,39 @@ def accent_bar(draw: ImageDraw.ImageDraw, layout: Layout, x: int, y: int,
     return height
 
 
+def mix(first: tuple[int, int, int], second: tuple[int, int, int], ratio: float) -> tuple[int, int, int]:
+    """Blends two colours; ratio 0 keeps `first`, 1 returns `second`."""
+    return tuple(int(round(first[i] + (second[i] - first[i]) * ratio)) for i in range(3))
+
+
+def tracked_width(face: Type, text: str, tracking: int) -> int:
+    return sum(face.width(char) for char in text) + tracking * max(0, len(text) - 1)
+
+
+def tracked(draw: ImageDraw.ImageDraw, face: Type, x: int, y: int, text: str, fill,
+            tracking: int) -> int:
+    """Draws letter-spaced text with its ink top at y; returns the right edge."""
+    cursor = x
+    for char in text:
+        face.text(draw, cursor, y, char, fill)
+        cursor += face.width(char) + tracking
+    return cursor - tracking
+
+
+def outline(draw: ImageDraw.ImageDraw, face: Type, x: int, y: int, text: str,
+            color: tuple[int, int, int], width: int) -> None:
+    """Hollow type: stroke the glyph, then knock its fill back out to transparent."""
+    draw.text((x, y - face.top), text, font=face.font, fill=(*color, 255),
+              stroke_width=width, stroke_fill=(*color, 255))
+    draw.text((x, y - face.top), text, font=face.font, fill=(0, 0, 0, 0))
+
+
+def timecode(seconds: float) -> str:
+    """mm:ss stamp for the editing furniture that mimics a broadcast clock."""
+    total = max(0, int(seconds))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
 # ------------------------------------------------------------------ backgrounds
 
 
@@ -344,7 +382,7 @@ def _vignette(layout: Layout, strength: int = 64, scale: int = 8) -> Image.Image
 def background(layout: Layout, style: str, scene_index: int, total: int, palette: Palette) -> Image.Image:
     """Style ground: paper for editorial styles, deep gradient for immersive ones."""
     del total
-    if style in ("immersive", "kinetic"):
+    if style in DARK_STYLES:
         return _night(layout, scene_index, palette)
     return _paper(layout, scene_index, palette)
 
@@ -785,6 +823,230 @@ def _kinetic(layout: Layout, scene, palette: Palette, stage: int) -> Image.Image
     return layer
 
 
+def _echo(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Kinetic echo: the headline lands solid, then repeats as hollow outlines that fade."""
+    del index
+    layer = _layer(layout)
+    draw = ImageDraw.Draw(layer)
+    gap = layout.px(0.034)
+    bar_h = max(2, layout.px(0.008))
+    stroke = max(2, layout.px(0.0035))
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 2, 0.120,
+                                  leading=1.16)
+    words = scene.keywords[:4]
+    quiet = Type(layout.pt(0.022))
+    room = layout.content_bottom - layout.content_top
+    # Landscape has half the band, so the stack thins out instead of spilling downwards.
+    echoes = 3
+    while True:
+        tail = head.leading * echoes
+        block = bar_h + gap + head.block(lines) + gap + tail + (gap + quiet.ink if words else 0)
+        if block <= room or echoes == 1:
+            break
+        echoes -= 1
+    y = layout.center(block, 0.45)
+
+    y += accent_bar(draw, layout, layout.margin, y, 0.10) + gap
+    y = head.lines(draw, lines, layout.margin, y, palette.paper) + gap
+    for position in range(echoes):
+        fade = min(0.9, 0.30 + 0.22 * position)
+        outline(draw, head, layout.margin, y + position * head.leading, lines[-1],
+                mix(palette.paper, palette.deep, fade), stroke)
+    y += tail
+    if words:
+        quiet.text(draw, layout.margin, y + gap, " / ".join(words), palette.night)
+    return layer
+
+
+def _banner(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """News lower-third: accent rule, bold headline, underline and a broadcast clock."""
+    del index
+    layer = _layer(layout)
+    draw = ImageDraw.Draw(layer)
+    rule_w = max(3, layout.px(0.010))
+    text_x = layout.margin + rule_w + layout.px(0.030)
+    width = layout.text_width - (text_x - layout.margin)
+    gap = layout.px(0.034)
+    bar_h = max(2, layout.px(0.008))
+    meta = Type(layout.pt(0.019), "bold")
+    stamp = Type(layout.pt(0.019))
+    head, lines, _ = fit_headline(scene.on_screen, layout, width, 3, 0.105, leading=1.18)
+    words = scene.keywords[:4]
+    chip_face = Type(layout.pt(0.021))
+    chip_h = chip_height(layout, chip_face)
+    block = meta.ink + gap + head.block(lines) + gap + bar_h + (gap + chip_h if words else 0)
+    y = layout.center(block, 0.56)
+
+    draw.rectangle([layout.margin, y, layout.margin + rule_w, y + block], fill=palette.accent)
+    meta.text(draw, text_x, y, "快讯", palette.accent)
+    code = timecode(scene.start)
+    stamp.text(draw, layout.margin + layout.text_width - stamp.width(code), y, code, palette.muted)
+    y = head.lines(draw, lines, text_x, y + meta.ink + gap, palette.ink) + gap
+    y += accent_bar(draw, layout, text_x, y, 0.14) + gap
+    if words:
+        chips(draw, layout, words, text_x, y, chip_face, palette.wash, palette.ink, width)
+    return layer
+
+
+def _chapter(layout: Layout, scene, palette: Palette, index: int, total: int) -> Image.Image:
+    """Documentary title card: tracked kicker, centred title, diamond rule, index strip."""
+    layer = _layer(layout)
+    draw = ImageDraw.Draw(layer)
+    gap = layout.px(0.036)
+    tracking = layout.px(0.010)
+    kicker = Type(layout.pt(0.019), "bold")
+    sub = Type(layout.pt(0.021))
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.content_width, 2, 0.110,
+                                  leading=1.18)
+    words = scene.keywords[:4]
+    diamond = max(4, layout.px(0.010))
+    strip_h = layout.px(0.030)
+    block = (kicker.ink + gap + head.block(lines) + gap + diamond * 2 + gap
+             + (sub.ink + gap if words else 0) + strip_h)
+    y = layout.center(block, 0.46)
+
+    label = f"CHAPTER {index + 1:02d}"
+    tracked(draw, kicker, (layout.width - tracked_width(kicker, label, tracking)) // 2, y,
+            label, palette.accent, tracking)
+    y += kicker.ink + gap
+    for position, line in enumerate(lines):
+        head.text(draw, (layout.width - head.width(line)) // 2, y + position * head.leading,
+                  line, palette.paper)
+    y += head.block(lines) + gap
+
+    centre = layout.width // 2
+    reach = int(layout.content_width * 0.21)
+    line_w = max(1, layout.px(0.0022))
+    for start, end in ((centre - reach, centre - diamond * 2), (centre + diamond * 2, centre + reach)):
+        draw.line([(start, y + diamond), (end, y + diamond)], fill=palette.night, width=line_w)
+    draw.polygon([(centre, y), (centre + diamond, y + diamond), (centre, y + diamond * 2),
+                  (centre - diamond, y + diamond)], fill=palette.accent)
+    y += diamond * 2 + gap
+
+    if words:
+        line = " · ".join(words)
+        tracked(draw, sub, (layout.width - tracked_width(sub, line, tracking // 2)) // 2, y,
+                line, palette.night, tracking // 2)
+        y += sub.ink + gap
+
+    # Index strip: one tick per scene, the current one taller and in accent.
+    step = layout.content_width / max(1, total)
+    for position in range(total):
+        x = layout.margin + int(step * (position + 0.5))
+        current = position == index
+        height = strip_h if current else layout.px(0.012)
+        draw.line([(x, y + strip_h - height), (x, y + strip_h)],
+                  fill=palette.accent if current else palette.night, width=max(1, layout.px(0.003)))
+    return layer
+
+
+def _press(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Print spread: giant headline, numbered paragraphs, one highlighter mark."""
+    del index
+    layer = _layer(layout)
+    draw = ImageDraw.Draw(layer)
+    gap = layout.px(0.034)
+    dot = layout.px(0.020)
+    rule_w = max(1, layout.px(0.0018))
+    words = scene.keywords[:4]
+    stacked = layout.portrait
+    if stacked:
+        head_w = rows_w = layout.content_width
+        rows_x = layout.margin
+    else:
+        head_w = int(layout.content_width * 0.54)
+        rows_x = layout.margin + head_w + layout.px(0.050)
+        rows_w = layout.content_width - head_w - layout.px(0.050)
+
+    head, lines, _ = fit_headline(scene.on_screen, layout, head_w, 3, 0.150, leading=1.06)
+    number = Type(layout.pt(0.046), "bold")
+    item = Type(layout.pt(0.030))
+    numeral_w = number.width("01.") + layout.px(0.022)
+    rows = [drop_orphans(wrap(word, item.font, rows_w - numeral_w, draw))[:2] for word in words]
+    row_gap = layout.px(0.028)
+    heights = [max(number.ink, item.block(row)) for row in rows]
+    rows_h = sum(heights) + row_gap * max(0, len(rows) - 1)
+    head_h = dot + gap + head.block(lines)
+    block = head_h + gap + rule_w + gap + rows_h if stacked else max(head_h, rows_h)
+    y = layout.center(block, 0.44)
+
+    draw.ellipse([layout.margin, y, layout.margin + dot, y + dot], fill=palette.accent)
+    top = y
+    head.lines(draw, lines, layout.margin, y + dot + gap, palette.ink)
+    y = top + head_h
+    if stacked:
+        draw.line([(layout.margin, y + gap), (layout.margin + layout.content_width, y + gap)],
+                  fill=palette.hairline, width=rule_w)
+        y += gap + rule_w + gap
+    else:
+        column_x = rows_x - layout.px(0.025)
+        draw.line([(column_x, top), (column_x, top + block)], fill=palette.hairline, width=rule_w)
+        y = top + (block - rows_h) // 2
+
+    for position, row in enumerate(rows):
+        row_top = y
+        # The first paragraph carries the highlighter mark, as a print spread would.
+        if position == 0:
+            widest = max(item.width(line) for line in row)
+            draw.rectangle([rows_x + numeral_w - layout.px(0.008), row_top - layout.px(0.006),
+                            rows_x + numeral_w + widest + layout.px(0.008),
+                            row_top + item.block(row) + layout.px(0.006)],
+                           fill=mix(palette.accent, palette.paper, 0.72))
+        number.text(draw, rows_x, row_top + (heights[position] - number.ink) // 2,
+                    f"{position + 1:02d}.", palette.accent)
+        item.lines(draw, row, rows_x + numeral_w, row_top + (heights[position] - item.block(row)) // 2,
+                   palette.ink)
+        y += heights[position] + row_gap
+    return layer
+
+
+def _dot_grid(draw: ImageDraw.ImageDraw, layout: Layout, palette: Palette) -> None:
+    """Faint dot matrix inside the content band, so page furniture stays legible."""
+    step = max(8, layout.px(0.036))
+    dot = max(1, layout.px(0.003))
+    color = mix(palette.deep, palette.mist, 0.30)
+    for y in range(layout.content_top - layout.px(0.030), layout.band_top, step):
+        for x in range(layout.margin, layout.width - layout.margin, step):
+            draw.ellipse([x, y, x + dot, y + dot], fill=color)
+
+
+def _glow(layout: Layout, scene, palette: Palette, stage: int) -> Image.Image:
+    """Neon headline over a dot grid; the keyword column fills as each word is spoken."""
+    layer = _layer(layout)
+    draw = ImageDraw.Draw(layer)
+    gap = layout.px(0.038)
+    bar_h = max(2, layout.px(0.008))
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 3, 0.112,
+                                  leading=1.16)
+    words = scene.keywords[:4]
+    item = Type(layout.pt(0.026))
+    row_h = int(item.size * 1.5)
+    current = min(max(0, stage), max(0, len(words) - 1))
+    shown = words[: current + 1] if words else []
+    block = head.block(lines) + (gap + row_h * len(shown) if shown else 0)
+    y = layout.center(block, 0.45)
+
+    _dot_grid(draw, layout, palette)
+    bloom = _layer(layout)
+    head.lines(ImageDraw.Draw(bloom), lines, layout.margin, y, palette.accent)
+    halo = bloom.filter(ImageFilter.GaussianBlur(layout.px(0.022)))
+    # Two passes: one bloom reads as a soft shadow, two read as emitted light.
+    layer.alpha_composite(halo)
+    layer.alpha_composite(halo)
+
+    y = head.lines(draw, lines, layout.margin, y, palette.paper) + gap
+    for position, word in enumerate(shown):
+        row = y + position * row_h
+        active = position == current
+        if active:
+            mark = row + (item.ink - bar_h) // 2
+            draw.rectangle([layout.margin, mark, layout.margin + layout.px(0.030), mark + bar_h],
+                           fill=palette.accent)
+        item.text(draw, layout.margin + layout.px(0.044), row, word,
+                  palette.paper if active else palette.night)
+    return layer
+
+
 # ------------------------------------------------------------------- assembling
 
 
@@ -796,8 +1058,9 @@ class SceneRenderer:
         self.palette = Palette()
         self.scene = scene
         self.style = scene.layout
-        self.dark = self.style in ("immersive", "kinetic")
+        self.dark = self.style in DARK_STYLES
         self.index = index
+        self.total = total
         self.total_duration = timeline.duration
         self.source_line = source_line
         self.stages = self._stage_times(scene)
@@ -836,7 +1099,7 @@ class SceneRenderer:
 
     def _plate_key(self, stage: int) -> int:
         """Only the staged styles change per keyword; the rest render one plate."""
-        return stage if self.style in ("immersive", "kinetic") else 0
+        return stage if self.style in STAGED_STYLES else 0
 
     def _plate(self, stage: int) -> Image.Image:
         """Full static frame for one keyword stage; computed at most once."""
@@ -856,6 +1119,16 @@ class SceneRenderer:
             layer = _immersive(self.layout, self.scene, self.palette, key)
         elif self.style == "split":
             layer = _split(self.layout, self.scene, self.palette, self.index)
+        elif self.style == "echo":
+            layer = _echo(self.layout, self.scene, self.palette, self.index)
+        elif self.style == "banner":
+            layer = _banner(self.layout, self.scene, self.palette, self.index)
+        elif self.style == "chapter":
+            layer = _chapter(self.layout, self.scene, self.palette, self.index, self.total)
+        elif self.style == "press":
+            layer = _press(self.layout, self.scene, self.palette, self.index)
+        elif self.style == "glow":
+            layer = _glow(self.layout, self.scene, self.palette, key)
         else:
             layer = _kinetic(self.layout, self.scene, self.palette, key)
         plate = Image.alpha_composite(self._base, layer).convert("RGB")
