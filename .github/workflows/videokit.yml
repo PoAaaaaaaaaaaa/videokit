@@ -84,7 +84,7 @@ jobs:
           set +e
           START=$(date +%s)
           if [ -n "$JOB" ]; then
-            videokit make --job "$JOB" --template "${{ inputs.template }}" \
+            videokit make --job "$JOB" --duration "${{ inputs.duration }}" --template "${{ inputs.template }}" \
               --aspects "${{ inputs.aspects }}" $FLAGS --out ./outputs > result.json 2> progress.log
           else
             videokit make "${{ inputs.topic }}" --template "${{ inputs.template }}" \
