@@ -42,15 +42,26 @@ def _doctor(args) -> int:
 
 
 def _prepared_topic(path: str | None) -> str:
-    """Derives a display topic from an authored job so callers can omit it."""
+    """Derives a display topic from an authored job so callers can omit it.
+
+    Reads the raw JSON only: running full validation here would raise an unrelated
+    "a topic is required" before the pipeline can report the real defect (a board
+    that is too thin, a bad layout, an unbound evidence id).
+    """
     if not path:
         return ""
+    import json
     try:
-        from . import prepared as prepared_stage
-        _evidence, board = prepared_stage.load(Path(path))
-        return board.title
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return ""
+    topic = str(payload.get("topic") or "").strip()
+    if topic:
+        return topic
+    evidence = payload.get("evidence") or []
+    if isinstance(evidence, list) and evidence and isinstance(evidence[0], dict):
+        return str(evidence[0].get("title") or "").strip()[:60]
+    return ""
 
 def _make(args) -> int:
     settings = Settings.from_env()
