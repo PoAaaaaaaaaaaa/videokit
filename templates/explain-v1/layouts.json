@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "template": "explain-v1",
+  "fields": {
+    "on_screen": "画面主文案，6-18 字（上限 40 字），这一幕的视觉标题",
+    "keywords": "2-4 个短词（每个 2-8 字），按旁白顺序出现",
+    "voiceover": "中文口语一句（上限 120 字），同时是字幕来源"
+  },
+  "layouts": [
+    {
+      "name": "hook",
+      "role": "首幕固定",
+      "ground": "paper",
+      "use": "开场提问，把问题摆出来",
+      "look": "眉题 + 超大标题 + 关键词胶囊",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "magazine",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "开场、小节标题",
+      "look": "超大标题 + 朱红色块 + 目录式编号，留白多",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "card",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "定义、结论，一幕一个知识点",
+      "look": "编号圆点 + 主句 + 关键词胶囊，卡片随内容收缩",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "immersive",
+      "role": "内容幕",
+      "ground": "deep",
+      "use": "有冲击力的结论",
+      "look": "深色铺满 + 大标题 + 逐词出现的胶囊",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "split",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "前后对比、机制对照",
+      "look": "深色面板放对比项，另一侧放主句与分条",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "kinetic",
+      "role": "内容幕",
+      "ground": "deep",
+      "use": "要记住的短句",
+      "look": "只显示已经说到的词：当前词放大加粗，前面的退为灰字",
+      "reads": ["keywords"]
+    },
+    {
+      "name": "echo",
+      "role": "内容幕",
+      "ground": "deep",
+      "use": "一句核心断言，让它反复回响",
+      "look": "标题实心落下，下面叠三行描边回声并逐行变暗",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "banner",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "快讯式事实、转折点",
+      "look": "新闻条：竖向强调线 + 粗标题 + 下划线 + 时间码",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "chapter",
+      "role": "内容幕",
+      "ground": "deep",
+      "use": "换章节、换话题的过渡",
+      "look": "纪录片片头卡：字距眉题 + 居中大标题 + 菱形分隔线 + 底部序号条",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "press",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "编号分条、要点清单",
+      "look": "印刷跨页：超大标题 + 01./02. 编号段落 + 荧光笔高亮第一条",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "glow",
+      "role": "内容幕",
+      "ground": "deep",
+      "use": "关键词逐条点亮",
+      "look": "点阵网格 + 发光标题 + 随旁白逐条出现的关键词栏",
+      "reads": ["on_screen", "keywords"]
+    },
+    {
+      "name": "summary",
+      "role": "末幕固定",
+      "ground": "paper",
+      "use": "只讲来源与结论，不加新事实",
+      "look": "结论标题 + 来源面板（按站点去重）",
+      "reads": ["on_screen"]
+    }
+  ]
+}
