@@ -45,11 +45,11 @@ videokit doctor
 - 除 `summary` 外每幕必须有 `evidence_ids`，且指向已给证据。
 - 证据需 `http(s)` 链接与 ≥10 字摘录；id 不得重复。
 - 旁白单幕 ≤120 字；总字数超目标 12% 在上传前拒绝。
-- `layout` 只能取 `hook` / `magazine` / `card` / `immersive` / `split` / `kinetic` / `summary`（旧名 `points`、`diagram` 自动映射为 `card`）。
+- `layout` 只能取 `hook` / `magazine` / `card` / `immersive` / `split` / `kinetic` / `echo` / `banner` / `chapter` / `press` / `glow` / `summary`（旧名 `points`、`diagram` 自动映射为 `card`）。
 
-## 五种排版
+## 十种排版
 
-模板负责排版，AI 只选风格、给文案与关键词：
+模板负责排版，AI 只选风格、给文案与关键词；机器可读的目录在 `templates/explain-v1/layouts.json`，插件的写作手册直接读它：
 
 | 风格 | 用途 | 画面 |
 | --- | --- | --- |
@@ -58,12 +58,17 @@ videokit doctor
 | `immersive` | 有冲击力的结论 | 深色铺满 + 大标题 + 逐词出现的胶囊 |
 | `split` | 前后对比、机制对照 | 深色面板放对比项，另一侧主句 + 分条 |
 | `kinetic` | 要记住的短句 | 只显示已经说到的词：当前词放大加粗，前面的退为灰字 |
+| `echo` | 一句核心断言 | 标题实心落下，下面叠三行描边回声并逐行变暗 |
+| `banner` | 快讯式事实、转折点 | 新闻条：竖向强调线 + 粗标题 + 下划线 + 时间码 |
+| `chapter` | 换章节、换话题 | 纪录片片头卡：字距眉题 + 居中大标题 + 菱形分隔线 + 底部序号条 |
+| `press` | 编号分条、要点清单 | 印刷跨页：超大标题 + 01./02. 编号段落 + 荧光笔高亮第一条 |
+| `glow` | 关键词逐条点亮 | 点阵网格 + 发光标题 + 随旁白逐条出现的关键词栏 |
 
 关键词按旁白节奏逐词出现：每个词的切换点对齐到对应字幕的起点，所以文字跟着说话走。
 
 ## 时长
 
-目标 180 秒（可到 600）。实测旁白不足时**不加速音频**，而是把差额按比例摊到各幕的停留时间，字幕窗口同比例重排；仍不足才判 `needs_review`。
+目标 180 秒（可到 600）。旁白按 **1.3 倍速**合成（约 6.0 字/秒），所以 180 秒的稿子要写到约 970-1130 字。实测旁白不足时**不加速音频**，而是把差额按比例摊到各幕的停留时间，字幕窗口同比例重排；仍不足才判 `needs_review`。
 
 本地实测（20 幕 · 180 秒 · 双画幅 1080p）：配音 10 s、渲染 159 s、校验 0.6 s，合计约 170 s。
 
@@ -87,6 +92,7 @@ outputs/<job_id>/
 | `SEARXNG_URL` / `SEARXNG_KEY` | 已启用 JSON 输出的 SearXNG |
 | `VIDEOKIT_LLM_BASE_URL` / `VIDEOKIT_LLM_API_KEY` / `VIDEOKIT_LLM_MODEL` | OpenAI 兼容接口 |
 | `VIDEOKIT_VOICE` | 中文音色，默认 `zh-CN-XiaoxiaoNeural` |
+| `VIDEOKIT_RATE` | 旁白语速倍数，默认 `1.3` |
 | `VIDEOKIT_FONTS` | 中文字体路径 |
 | `VIDEOKIT_OFFLINE=1` | 只用已有快照重渲染 |
 
