@@ -9,11 +9,20 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .schemas import MAX_SCENES, MIN_SCENES, Evidence, EvidenceItem, Scene, Storyboard, Visual
+from .config import DEFAULT_TTS_RATE
+from .schemas import (MAX_SCENES, MIN_DURATION, MIN_SCENES, Evidence, EvidenceItem, Scene,
+                      Storyboard, Visual)
 
-STYLES = ("magazine", "card", "immersive", "split", "kinetic")
+STYLES = ("magazine", "card", "immersive", "split", "kinetic",
+          "echo", "banner", "chapter", "press", "glow")
 ALLOWED = set(STYLES) | {"hook", "summary"}
 MIN_QUOTE = 10
+# Measured Mandarin pace at 1.0x; narration is synthesised at DEFAULT_TTS_RATE.
+CHARS_PER_SECOND = 4.6 * DEFAULT_TTS_RATE
+# A cut whose narration cannot fill 90% of its runtime reads as padded: every scene
+# would end with silent, motionless frames. Refuse it and say how much script is
+# missing, instead of stretching stills to reach three minutes.
+MIN_FILL = 0.90
 
 
 class PreparedError(RuntimeError):
@@ -107,19 +116,43 @@ def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
     return board
 
 
+def narration_seconds(board: Storyboard) -> float:
+    """Spoken length at the narration rate, plus the small hold each scene needs."""
+    return sum(len(scene.voiceover) / CHARS_PER_SECOND + 0.35 for scene in board.scenes)
+
+
+def check_density(board: Storyboard, duration: int = MIN_DURATION) -> None:
+    """Rejects a board whose narration leaves most of the runtime silent."""
+    spoken = narration_seconds(board)
+    if spoken >= duration * MIN_FILL:
+        return
+    chars = sum(len(scene.voiceover) for scene in board.scenes)
+    needed = int(duration * MIN_FILL * CHARS_PER_SECOND) - chars
+    per_scene = max(1, (needed + len(board.scenes) - 1) // max(1, len(board.scenes)))
+    raise PreparedError(
+        f"narration covers only {spoken:.0f}s of {duration}s: {chars} characters given, "
+        f"{needed} more needed (about {per_scene} per scene). "
+        "A padded cut is not accepted; write denser narration or add scenes."
+    )
+
+
 def load(directory: Path) -> tuple[Evidence, Storyboard]:
     """Reads evidence.json + storyboard.json, or one combined job.json, from a directory."""
     directory = Path(directory)
     if directory.is_file():
         payload = json.loads(directory.read_text(encoding="utf-8"))
         evidence = parse_evidence(_field(payload, "evidence"))
-        return evidence, parse_scenes(_field(payload, "scenes"), evidence)
+        board = parse_scenes(_field(payload, "scenes"), evidence)
+        check_density(board)
+        return evidence, board
     for name in ("job.json", "script.json"):
         candidate = directory / name
         if candidate.is_file():
             payload = json.loads(candidate.read_text(encoding="utf-8"))
             evidence = parse_evidence(_field(payload, "evidence"))
-            return evidence, parse_scenes(_field(payload, "scenes"), evidence)
+            board = parse_scenes(_field(payload, "scenes"), evidence)
+            check_density(board)
+            return evidence, board
     evidence_path = directory / "evidence.json"
     storyboard_path = directory / "storyboard.json"
     if evidence_path.is_file() and storyboard_path.is_file():
@@ -134,6 +167,7 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
                 raise PreparedError(f"{scene.id} must cite at least one evidence id")
         if len(board.scenes) < MIN_SCENES:
             raise PreparedError(f"a 3-minute cut needs at least {MIN_SCENES} scenes")
+        check_density(board)
         if not board.sources_line:
             board.sources_line = "信息来源：" + "、".join(item.site for item in evidence.items[:3])
         return evidence, board
