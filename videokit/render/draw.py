@@ -3,6 +3,16 @@
 The template owns typography, spacing and safe areas; the model only supplies the
 layout name, on-screen text, keywords and labels.
 
+Two rules keep the look consistent across every style:
+
+* **Ink metrics.** Pillow positions text by the font ascender, which leaves roughly
+  a third of the em box empty above a CJK glyph. Every block is measured and placed
+  from the ink box of a reference glyph instead, so headlines, rules, pills and
+  captions sit on the same visual lines.
+* **One content band.** Header rule above, caption + progress below: each style
+  composes a block of known height and centres it in the band between them, so no
+  frame is top-heavy and no frame overflows its safe area.
+
 Performance matters because a 3-minute cut at 30 fps is ~5,400 frames per aspect.
 So every static layer is pre-rendered once per scene *and per keyword stage*, and a
 finished frame only copies that plate and pastes three small regions (caption strip,
@@ -11,17 +21,18 @@ progress bar). Full-frame alpha compositing is never repeated per frame.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from PIL import Image, ImageChops, ImageDraw
 
 from .fonts import load
 
-INK = (12, 18, 32)
-PAPER = (247, 245, 240)
-ACCENT = (255, 106, 61)
-DEEP = (22, 32, 56)
-MIST = (168, 184, 208)
+INK = (14, 20, 36)
+PAPER = (247, 244, 237)
+ACCENT = (242, 92, 52)
+DEEP = (17, 26, 46)
+MIST = (158, 174, 202)
 
 
 @dataclass(frozen=True)
@@ -31,6 +42,11 @@ class Palette:
     accent: tuple[int, int, int] = ACCENT
     deep: tuple[int, int, int] = DEEP
     mist: tuple[int, int, int] = MIST
+    # Secondary text on paper / on deep, and the two fills paper styles rely on.
+    muted: tuple[int, int, int] = (104, 114, 134)
+    night: tuple[int, int, int] = (140, 154, 182)
+    hairline: tuple[int, int, int] = (206, 200, 188)
+    wash: tuple[int, int, int] = (238, 234, 225)
 
 
 class Layout:
@@ -52,6 +68,11 @@ class Layout:
     def px(self, ratio: float) -> int:
         return max(1, int(round(self.unit * ratio)))
 
+    def pt(self, ratio: float) -> int:
+        """Type size. Portrait has vertical room to spare, so its type runs one step larger;
+        spacing keeps using `px` so the grid itself never shifts."""
+        return self.px(ratio * (1.2 if self.portrait else 1.0))
+
     @property
     def margin(self) -> int:
         return self.px(0.062)
@@ -63,6 +84,11 @@ class Layout:
     @property
     def content_width(self) -> int:
         return self.width - self.margin * 2
+
+    @property
+    def text_width(self) -> int:
+        """Readable measure: full width in portrait, 74% in landscape."""
+        return self.content_width if self.portrait else int(self.content_width * 0.74)
 
     @property
     def header_y(self) -> int:
@@ -81,17 +107,82 @@ class Layout:
         """Everything below this line can change between frames (caption + progress)."""
         return int(self.height - self.caption_bottom - self.px(0.115))
 
+    @property
+    def content_top(self) -> int:
+        return self.rule_y + self.px(0.055)
+
+    @property
+    def content_bottom(self) -> int:
+        return self.band_top - self.px(0.020)
+
+    def center(self, block: int, bias: float = 0.47) -> int:
+        """Top edge for a block of `block` px, optically centred in the content band."""
+        span = max(0, self.content_bottom - self.content_top - block)
+        return self.content_top + int(span * bias)
+
+
+# ------------------------------------------------------------------ typography
+
+REF = "国"
+_PROBE = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+# One unbreakable Latin/URL run, a run of spaces, or any single character.
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-:/%]*|\s+|.", re.S)
+
+
+class Type:
+    """A face plus its ink metrics, so every block shares one optical grid."""
+
+    __slots__ = ("font", "size", "top", "ink", "leading")
+
+    def __init__(self, size: int, weight: str = "regular", leading: float = 1.3):
+        self.font = load(size, weight)
+        self.size = self.font.size
+        box = self.font.getbbox(REF)
+        self.top = box[1]
+        self.ink = box[3] - box[1]
+        self.leading = max(1, int(round(self.size * leading)))
+
+    def width(self, text: str) -> int:
+        return int(_PROBE.textlength(text, font=self.font))
+
+    def text(self, draw: ImageDraw.ImageDraw, x: int, y: int, value: str, fill) -> None:
+        """Draws `value` with its ink top-left at (x, y)."""
+        draw.text((x, y - self.top), value, font=self.font, fill=fill)
+
+    def block(self, lines: list[str]) -> int:
+        """Ink height of a wrapped block."""
+        return self.ink + self.leading * (len(lines) - 1)
+
+    def lines(self, draw: ImageDraw.ImageDraw, values: list[str], x: int, y: int, fill) -> int:
+        """Draws a wrapped block with its ink top at y; returns the ink bottom."""
+        for position, value in enumerate(values):
+            self.text(draw, x, y + position * self.leading, value, fill)
+        return y + self.block(values)
+
 
 def wrap(text: str, font, max_width: int, draw: ImageDraw.ImageDraw) -> list[str]:
+    """Wraps at the box, keeping Latin runs whole.
+
+    Chinese may break between any two characters, but splitting `zh.wikipedia.org`
+    or `iPhone` across lines is a typo, not a wrap: runs of Latin letters, digits and
+    URL punctuation move to the next line as one token.
+    """
     lines: list[str] = []
     current = ""
-    for char in text:
-        candidate = current + char
-        if draw.textlength(candidate, font=font) <= max_width or not current:
+    for token in _TOKEN.findall(text):
+        candidate = current + token
+        if not current or draw.textlength(candidate, font=font) <= max_width:
             current = candidate
-        else:
-            lines.append(current)
-            current = char
+            continue
+        lines.append(current.rstrip())
+        current = token.lstrip()
+        # A single token wider than the whole box still has to break somewhere.
+        while len(current) > 1 and draw.textlength(current, font=font) > max_width:
+            cut = len(current) - 1
+            while cut > 1 and draw.textlength(current[:cut], font=font) > max_width:
+                cut -= 1
+            lines.append(current[:cut])
+            current = current[cut:]
     if current:
         lines.append(current)
     return lines
@@ -111,55 +202,186 @@ def drop_orphans(lines: list[str]) -> list[str]:
     return lines
 
 
-def _probe() -> ImageDraw.ImageDraw:
-    return ImageDraw.Draw(Image.new("RGB", (8, 8)))
+def balance(text: str, font, max_width: int, lines: list[str]) -> list[str]:
+    """Re-wraps at the narrowest measure that keeps the same line count.
 
-
-def fit(text: str, layout: Layout, max_width: int, max_lines: int, start: float,
-        minimum: float = 0.5) -> tuple[object, list[str], int]:
-    """Shrinks type until the text fits; returns font, wrapped lines and line height."""
-    size = start
-    while True:
-        font = load(layout.px(size))
-        lines = wrap(text, font, max_width, _probe())
-        if len(lines) <= max_lines or size <= start * minimum:
-            return font, lines[:max_lines], int(round(font.size * 1.34))
-        size *= 0.93
+    Greedy wrapping leaves one or two characters alone on the last line, which reads
+    as a mistake in a headline. Narrowing the measure until the count would grow
+    splits the text as evenly as the box allows.
+    """
+    if len(lines) < 2:
+        return lines
+    low, high = 1, max_width
+    best = lines
+    while low < high:
+        middle = (low + high) // 2
+        candidate = wrap(text, font, middle, _PROBE)
+        if len(candidate) <= len(lines):
+            best = candidate
+            high = middle
+        else:
+            low = middle + 1
+    return best
 
 
 def measure(font, text: str) -> int:
-    return int(_probe().textlength(text, font=font))
+    return int(_PROBE.textlength(text, font=font))
+
+
+def fit(text: str, layout: Layout, max_width: int, max_lines: int, start: float,
+        minimum: float = 0.36, weight: str = "regular",
+        leading: float = 1.3) -> tuple[Type, list[str], int]:
+    """Shrinks type until the text fits; returns face, wrapped lines and leading.
+
+    The floor is low enough that a 40-character headline — the longest the script
+    validator accepts — still fits its box instead of being cut off.
+    """
+    size = start
+    while True:
+        face = Type(layout.pt(size), weight, leading)
+        lines = wrap(text, face.font, max_width, _PROBE)
+        if len(lines) <= max_lines or size <= start * minimum:
+            return face, drop_orphans(balance(text, face.font, max_width, lines))[:max_lines], face.leading
+        size *= 0.93
+
+
+ONE_LINE_FLOOR = 0.68
+
+
+def fit_headline(text: str, layout: Layout, max_width: int, max_lines: int, start: float,
+                 weight: str = "bold", leading: float = 1.2,
+                 minimum: float = 0.36) -> tuple[Type, list[str], int]:
+    """Sizes a headline, preferring one unbroken line.
+
+    Chinese has no spaces, so a wrap can land inside a word (成因可 / 以闭环) and no
+    balancer can tell. When the headline still fits on one line at a size that stays
+    large, it keeps that line; only genuinely long headlines wrap.
+    """
+    face = Type(layout.pt(start), weight, leading)
+    if face.width(text) <= max_width:
+        return face, [text], face.leading
+    size = start * max_width / face.width(text)
+    floor = start * max(ONE_LINE_FLOOR, minimum)
+    while size >= floor:
+        face = Type(layout.pt(size), weight, leading)
+        if face.width(text) <= max_width:
+            return face, [text], face.leading
+        size *= 0.98
+    return fit(text, layout, max_width, max_lines, start, minimum, weight, leading)
+
+
+def chip_height(layout: Layout, face: Type) -> int:
+    """Height of a keyword pill for `face`; callers need it to size their block."""
+    return face.ink + layout.pt(0.028)
+
+
+def chips(draw: ImageDraw.ImageDraw, layout: Layout, labels: list[str], x: int, y: int,
+          face: Type, fill, ink, max_width: int) -> int:
+    """Draws pill labels left to right; returns the row height."""
+    pad = layout.pt(0.018)
+    gap = layout.px(0.014)
+    height = chip_height(layout, face)
+    cursor = x
+    for label in labels:
+        width = face.width(label) + pad * 2
+        if cursor + width > x + max_width:
+            break
+        draw.rounded_rectangle([cursor, y, cursor + width, y + height], radius=height // 2, fill=fill)
+        face.text(draw, cursor + pad, y + (height - face.ink) // 2, label, ink)
+        cursor += width + gap
+    return height
+
+
+def accent_bar(draw: ImageDraw.ImageDraw, layout: Layout, x: int, y: int,
+               ratio: float = 0.07) -> int:
+    """The recurring short vermilion rule; returns its height."""
+    height = max(2, layout.px(0.008))
+    draw.rectangle([x, y, x + layout.px(ratio), y + height], fill=Palette().accent)
+    return height
+
+
+# ------------------------------------------------------------------ backgrounds
+
+
+def _wash(layout: Layout, center: tuple[float, float], radius: float, color, alpha: int,
+          scale: int = 8) -> Image.Image:
+    """A soft-edged colour bloom: computed small, upscaled, never a hard disc."""
+    width, height = layout.width, layout.height
+    small = (max(2, width // scale), max(2, height // scale))
+    mask = Image.new("L", small, 0)
+    pixels = mask.load()
+    cx, cy = center[0] / scale, center[1] / scale
+    reach = max(1.0, radius / scale)
+    for y in range(small[1]):
+        dy = (y - cy) / reach
+        for x in range(small[0]):
+            dx = (x - cx) / reach
+            falloff = 1.0 - (dx * dx + dy * dy)
+            if falloff > 0:
+                pixels[x, y] = int(alpha * falloff * falloff)
+    layer = Image.new("RGBA", (width, height), (*color, 0))
+    layer.putalpha(mask.resize((width, height), Image.BICUBIC))
+    return layer
+
+
+def _vignette(layout: Layout, strength: int = 64, scale: int = 8) -> Image.Image:
+    """Darkens the corners so the centre of a dark frame carries the eye."""
+    width, height = layout.width, layout.height
+    small = (max(2, width // scale), max(2, height // scale))
+    mask = Image.new("L", small, 0)
+    pixels = mask.load()
+    for y in range(small[1]):
+        dy = (y / (small[1] - 1)) * 2 - 1
+        for x in range(small[0]):
+            dx = (x / (small[0] - 1)) * 2 - 1
+            edge = min(1.0, max(0.0, (dx * dx + dy * dy - 0.35) / 1.65))
+            pixels[x, y] = int(strength * edge * edge)
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    layer.putalpha(mask.resize((width, height), Image.BICUBIC))
+    return layer
 
 
 def background(layout: Layout, style: str, scene_index: int, total: int, palette: Palette) -> Image.Image:
     """Style ground: paper for editorial styles, deep gradient for immersive ones."""
     del total
-    if style not in ("immersive", "kinetic"):
-        image = Image.new("RGB", (layout.width, layout.height), palette.paper)
-        draw = ImageDraw.Draw(image)
-        radius = int(layout.unit * 0.62)
-        cx = layout.width - layout.px(0.10) if layout.portrait else layout.width - layout.px(0.16)
-        cy = layout.px(0.20)
-        shift = (scene_index % 3) * layout.px(0.03)
-        draw.ellipse(
-            [cx - radius + shift, cy - radius, cx + radius + shift, cy + radius],
-            fill=(240, 236, 227),
-        )
-        return _grain(image)
+    if style in ("immersive", "kinetic"):
+        return _night(layout, scene_index, palette)
+    return _paper(layout, scene_index, palette)
+
+
+def _paper(layout: Layout, index: int, palette: Palette) -> Image.Image:
+    """Warm paper with light from one corner, shade opposite, and a drifting bloom."""
+    canvas = Image.new("RGBA", (layout.width, layout.height), (*palette.paper, 255))
+    canvas = Image.alpha_composite(canvas, _wash(layout, (layout.width * 0.86, layout.height * 0.08),
+                                                 layout.unit * 1.05, (255, 255, 255), 150))
+    canvas = Image.alpha_composite(canvas, _wash(layout, (layout.width * 0.04, layout.height * 0.82),
+                                                 layout.unit * 0.95, palette.wash, 190))
+    # The bloom moves per scene, so consecutive frames are cousins rather than twins.
+    spot = ((0.28, 0.30), (0.72, 0.36), (0.40, 0.62))[index % 3]
+    canvas = Image.alpha_composite(canvas, _wash(layout, (layout.width * spot[0], layout.height * spot[1]),
+                                                 layout.unit * 0.62, palette.accent, 18))
+    return _grain(canvas.convert("RGB"))
+
+
+def _night(layout: Layout, index: int, palette: Palette) -> Image.Image:
+    """Deep vertical gradient, a warm bloom and a cool counter-bloom behind the type."""
     base = Image.new("RGB", (layout.width, layout.height), palette.deep)
     draw = ImageDraw.Draw(base)
+    high = tuple(min(255, int(value * 1.32 + 6)) for value in palette.deep)
+    low = tuple(int(value * 0.70) for value in palette.deep)
     for y in range(layout.height):
         ratio = y / max(1, layout.height - 1)
-        color = tuple(int(palette.deep[i] * (1 - 0.42 * ratio)) for i in range(3))
+        color = tuple(int(high[i] + (low[i] - high[i]) * ratio) for i in range(3))
         draw.line([(0, y), (layout.width, y)], fill=color)
-    glow = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
-    glow_draw = ImageDraw.Draw(glow)
-    radius = int(layout.unit * 0.55)
-    cx = int(layout.width * (0.72 if scene_index % 2 == 0 else 0.3))
-    cy = int(layout.height * 0.30)
-    glow_draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=(*palette.accent, 40))
-    merged = Image.alpha_composite(base.convert("RGBA"), glow).convert("RGB")
-    return _grain(merged)
+    canvas = base.convert("RGBA")
+    warm = (0.74, 0.28) if index % 2 == 0 else (0.26, 0.32)
+    cool = (0.18, 0.78) if index % 2 == 0 else (0.80, 0.74)
+    canvas = Image.alpha_composite(canvas, _wash(layout, (layout.width * warm[0], layout.height * warm[1]),
+                                                 layout.unit * 0.72, palette.accent, 58))
+    canvas = Image.alpha_composite(canvas, _wash(layout, (layout.width * cool[0], layout.height * cool[1]),
+                                                 layout.unit * 0.80, palette.mist, 34))
+    canvas = Image.alpha_composite(canvas, _vignette(layout))
+    return _grain(canvas.convert("RGB"))
 
 
 _NOISE: dict[tuple[int, int], Image.Image] = {}
@@ -176,23 +398,33 @@ def _grain(image: Image.Image, strength: int = 3) -> Image.Image:
     return ImageChops.add(image, noise, scale=1.0, offset=-128)
 
 
+# ----------------------------------------------------------------- fixed layers
+
+
 def header(draw: ImageDraw.ImageDraw, layout: Layout, index: int, total: int,
            palette: Palette, dark: bool = False) -> None:
+    """Masthead: accent mark, series title, scene counter and one hairline."""
     color = palette.paper if dark else palette.ink
-    draw.text((layout.margin, layout.header_y), "知识速览", font=load(layout.px(0.019)), fill=color)
+    quiet = palette.night if dark else palette.muted
+    y = layout.header_y
+    brand = Type(layout.pt(0.019), "bold")
+    mark = layout.px(0.012)
+    draw.rectangle([layout.margin, y + (brand.ink - mark) // 2,
+                    layout.margin + mark, y + (brand.ink - mark) // 2 + mark], fill=palette.accent)
+    brand.text(draw, layout.margin + mark + layout.px(0.012), y, "知识速览", color)
     counter = f"{index:02d} / {total:02d}"
-    font = load(layout.px(0.017))
-    draw.text((layout.width - layout.margin - measure(font, counter), layout.header_y), counter,
-              font=font, fill=color)
+    number = Type(layout.pt(0.017))
+    number.text(draw, layout.width - layout.margin - number.width(counter), y, counter, quiet)
     draw.line([(layout.margin, layout.rule_y), (layout.width - layout.margin, layout.rule_y)],
-              fill=color, width=max(1, layout.px(0.0022)))
+              fill=color if dark else palette.hairline, width=max(1, layout.px(0.0022)))
 
 
 def caption_band(text: str, layout: Layout, palette: Palette, slim: bool = False) -> Image.Image:
     """Caption strip in the bottom safe area, above the progress row.
 
-    The returned layer's height includes the reserved safe gap, so pasting it flush to
-    the frame bottom keeps text clear of the progress bar.
+    One plate hugs the whole block, so a two-line caption reads as one caption instead
+    of two unrelated pills. The returned layer's height includes the reserved safe gap,
+    so pasting it flush to the frame bottom keeps text clear of the progress bar.
     """
     del palette
     gap = layout.caption_bottom
@@ -200,32 +432,32 @@ def caption_band(text: str, layout: Layout, palette: Palette, slim: bool = False
     if not text:
         return layer
     draw = ImageDraw.Draw(layer)
-    size = 0.031 if slim else 0.036
-    font = load(layout.px(size))
-    max_width = int(layout.content_width * (0.96 if layout.portrait else 0.78))
-    lines = drop_orphans(wrap(text, font, max_width, draw))[:2]
-    line_height = int(font.size * 1.45)
-    block = len(lines) * line_height
-    top = layer.height - gap - block
+    face = Type(layout.pt(0.034 if slim else 0.040))
+    max_width = int(layout.content_width * (0.94 if layout.portrait else 0.74))
+    lines = balance(text, face.font, max_width, wrap(text, face.font, max_width, draw))
+    lines = drop_orphans(lines)[:2]
+    bottom = layer.height - gap
+    top = bottom - face.block(lines)
+    pad_x, pad_y = layout.px(0.026), layout.px(0.017)
+    widest = max(face.width(line) for line in lines)
+    draw.rounded_rectangle(
+        [(layout.width - widest) // 2 - pad_x, top - pad_y,
+         (layout.width + widest) // 2 + pad_x, bottom + pad_y],
+        radius=layout.px(0.016), fill=(255, 255, 255, 30) if slim else (10, 15, 28, 214),
+    )
     for index, line in enumerate(lines):
-        width = measure(font, line)
-        x = (layout.width - width) / 2
-        y = top + index * line_height
-        draw.rounded_rectangle(
-            [x - layout.px(0.014), y - layout.px(0.006),
-             x + width + layout.px(0.014), y + line_height - layout.px(0.005)],
-            radius=layout.px(0.008), fill=(12, 18, 32, 205 if not slim else 180),
-        )
-        draw.text((x, y), line, font=font, fill=(255, 255, 255))
+        face.text(draw, (layout.width - face.width(line)) // 2, top + index * face.leading,
+                  line, (255, 255, 255))
     return layer
 
 
 def progress_strip(layout: Layout, palette: Palette, dark: bool) -> Image.Image:
     """Thin track sized to the progress row; the fill is drawn per frame."""
-    height = max(3, layout.px(0.010))
+    del palette
+    height = max(6, layout.px(0.024))
     strip = Image.new("RGBA", (layout.width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(strip)
-    track = (255, 255, 255, 70) if dark else (12, 18, 32, 55)
+    track = (255, 255, 255, 64) if dark else (14, 20, 36, 46)
     y = height // 2
     draw.line([(layout.margin, y), (layout.width - layout.margin, y)],
               fill=track, width=max(1, layout.px(0.004)))
@@ -235,219 +467,321 @@ def progress_strip(layout: Layout, palette: Palette, dark: bool) -> Image.Image:
 # ---------------------------------------------------------------------- styles
 
 
-def _hook(layout: Layout, scene, palette: Palette) -> Image.Image:
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+def _layer(layout: Layout) -> Image.Image:
+    return Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+
+
+def _deep_panel(draw: ImageDraw.ImageDraw, box: list[int], palette: Palette) -> None:
+    """Deep block with a gentle vertical gradient, so it reads as depth, not a hole."""
+    left, top, right, bottom = box
+    high = tuple(min(255, int(value * 1.26 + 4)) for value in palette.deep)
+    low = tuple(int(value * 0.82) for value in palette.deep)
+    span = max(1, bottom - top - 1)
+    for y in range(top, bottom):
+        ratio = (y - top) / span
+        draw.line([(left, y), (right, y)],
+                  fill=tuple(int(high[i] + (low[i] - high[i]) * ratio) for i in range(3)))
+
+
+def _hook(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Opening question: kicker, oversized headline, keyword chips."""
+    del index
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
-    font, lines, line_height = fit(scene.on_screen, layout, layout.content_width, 3, 0.098)
-    block = len(lines) * line_height
-    y = int(layout.height * 0.38) - block // 2
-    for line in lines:
-        draw.text((layout.margin, y), line, font=font, fill=palette.ink)
-        y += line_height
-    rule_y = y + layout.px(0.030)
-    draw.rectangle([layout.margin, rule_y, layout.margin + layout.px(0.16), rule_y + layout.px(0.009)],
+    kicker = Type(layout.pt(0.024), "bold")
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 3, 0.128,
+                                  leading=1.2)
+    words = scene.keywords[:4]
+    chip_face = Type(layout.pt(0.021))
+    chip_h = chip_height(layout, chip_face)
+    gap = layout.px(0.040)
+    bar_h = max(2, layout.px(0.008))
+    block = kicker.ink + gap + head.block(lines) + gap + bar_h + (gap + chip_h if words else 0)
+    y = layout.center(block, 0.46)
+
+    draw.rectangle([layout.margin, y + (kicker.ink - bar_h) // 2,
+                    layout.margin + layout.px(0.055), y + (kicker.ink - bar_h) // 2 + bar_h],
                    fill=palette.accent)
-    draw.text((layout.margin, rule_y + layout.px(0.038)), "先看证据，再下结论",
-              font=load(layout.px(0.021)), fill=(122, 132, 152))
-    if scene.keywords:
-        chips = load(layout.px(0.019))
-        draw.text((layout.margin, layout.rule_y + layout.px(0.030)),
-                  " · ".join(scene.keywords[:4]), font=chips, fill=(150, 158, 174))
+    kicker.text(draw, layout.margin + layout.px(0.075), y, "先看证据，再下结论", palette.muted)
+    y = head.lines(draw, lines, layout.margin, y + kicker.ink + gap, palette.ink) + gap
+    y += accent_bar(draw, layout, layout.margin, y, 0.12) + gap
+    if words:
+        chips(draw, layout, words, layout.margin, y, chip_face, palette.wash, palette.ink,
+              layout.content_width)
     return layer
 
 
-def _summary(layout: Layout, scene, palette: Palette, source_line: str) -> Image.Image:
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+def _sources(source_line: str) -> str:
+    """Panel text for the closing card: no repeated prefix, one entry per site.
+
+    Three citations from the same site would otherwise print the same domain three
+    times, which reads as a bug rather than as three sources.
+    """
+    source = re.sub(r"^信息来源[:：]\s*", "", source_line)
+    parts = [part.strip() for part in re.split(r"[、，；;]", source) if part.strip()]
+    return "、".join(dict.fromkeys(parts))
+
+
+def _summary(layout: Layout, scene, palette: Palette, index: int, source_line: str) -> Image.Image:
+    """Closing card: the takeaway, then the sources it can be checked against."""
+    del index
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
-    y = int(layout.height * 0.28)
-    draw.text((layout.margin, y), "核对来源", font=load(layout.px(0.052)), fill=palette.ink)
-    y += layout.px(0.082)
-    draw.rectangle([layout.margin, y, layout.margin + layout.px(0.10), y + layout.px(0.007)],
-                   fill=palette.accent)
-    y += layout.px(0.042)
-    body = load(layout.px(0.023))
-    for line in wrap(source_line, body, layout.content_width, draw)[:8]:
-        draw.text((layout.margin, y), line, font=body, fill=(74, 84, 102))
-        y += int(body.size * 1.62)
+    kicker = Type(layout.pt(0.022), "bold")
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 3, 0.098,
+                                  leading=1.2)
+    label = Type(layout.pt(0.021), "bold")
+    body = Type(layout.pt(0.026))
+    pad = layout.px(0.036)
+    source = _sources(source_line)
+    source_lines = wrap(source, body.font, layout.text_width - pad * 2, draw)
+    source_lines = drop_orphans(balance(source, body.font, layout.text_width - pad * 2,
+                                        source_lines))[:6]
+    panel_h = pad * 2 + label.ink + layout.px(0.020) + body.block(source_lines)
+    gap = layout.px(0.042)
+    bar_h = max(2, layout.px(0.008))
+    block = kicker.ink + gap + head.block(lines) + gap + bar_h + gap + panel_h
+    y = layout.center(block, 0.46)
+
+    kicker.text(draw, layout.margin, y, "核对来源", palette.accent)
+    y = head.lines(draw, lines, layout.margin, y + kicker.ink + gap, palette.ink) + gap
+    y += accent_bar(draw, layout, layout.margin, y, 0.12) + gap
+
+    x = (layout.width - layout.text_width) // 2
+    draw.rounded_rectangle([x, y, x + layout.text_width, y + panel_h],
+                           radius=layout.px(0.022), fill=palette.wash)
+    label.text(draw, x + pad, y + pad, "信息来源", palette.ink)
+    body.lines(draw, source_lines, x + pad, y + pad + label.ink + layout.px(0.020), palette.muted)
     return layer
 
 
-def _magazine(layout: Layout, scene, palette: Palette) -> Image.Image:
-    """Cover style: oversized headline, offset accent slab, small index rule at the foot."""
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+def _magazine(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Cover style: eyebrow, oversized headline, accent slab beside a contents list."""
+    del index
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
-    draw.text((layout.margin, layout.px(0.185)), "FEATURE", font=load(layout.px(0.017)),
-              fill=palette.accent)
+    eyebrow = Type(layout.pt(0.019), "bold")
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 3, 0.135,
+                                  leading=1.16)
+    gap = layout.px(0.040)
 
-    font, lines, line_height = fit(scene.on_screen, layout, layout.content_width, 3, 0.118)
-    y = int(layout.height * 0.31)
-    for index, line in enumerate(lines):
-        offset = layout.px(0.030) if index == 1 else 0
-        draw.text((layout.margin + offset, y), line, font=font, fill=palette.ink)
-        y += line_height
-
-    slab_w = int(layout.content_width * 0.44)
-    slab_h = int(layout.px(0.185))
-    slab_x = layout.width - layout.margin - slab_w
-    slab_y = y + layout.px(0.040)
-    draw.rectangle([slab_x, slab_y, slab_x + slab_w, slab_y + slab_h], fill=palette.accent)
+    # Lower deck: contents list on the left, accent slab on the right. Nothing in the
+    # deck may repeat the headline, so a keyword that already says it is dropped.
+    deck_gap = layout.px(0.036)
+    slab_w = int(layout.content_width * 0.40)
+    slab_pad = layout.px(0.030)
     tag = scene.keywords[0] if scene.keywords else "要点"
-    tag_font, tag_lines, tag_line = fit(tag, layout, slab_w - layout.px(0.05), 2, 0.042)
-    ty = slab_y + layout.px(0.032)
-    for line in tag_lines:
-        draw.text((slab_x + layout.px(0.026), ty), line, font=tag_font, fill=palette.ink)
-        ty += tag_line
+    headline = scene.on_screen
+    if (tag in headline or headline in tag) and len(tag) >= 0.7 * len(headline):
+        tag = ""
+    rows = [word for word in scene.keywords[1:4] if word != headline]
 
-    # Foot index: numbered keywords, the way a magazine lists its contents.
-    rest = scene.keywords[1:4]
-    foot_y = slab_y + slab_h + layout.px(0.060)
-    draw.line([(layout.margin, foot_y), (layout.width - layout.margin, foot_y)],
-              fill=(196, 192, 184), width=max(1, layout.px(0.0016)))
-    num = load(layout.px(0.017))
-    item = load(layout.px(0.019))
-    row = foot_y + layout.px(0.024)
-    draw.text((layout.margin, row), "01", font=num, fill=palette.accent)
-    draw.text((layout.margin + layout.px(0.052), row), scene.on_screen, font=item, fill=(80, 90, 108))
-    for index, word in enumerate(rest, start=2):
-        row += int(item.size * 1.7)
-        draw.text((layout.margin, row), f"{index:02d}", font=num, fill=(160, 166, 180))
-        draw.text((layout.margin + layout.px(0.052), row), word, font=item, fill=(112, 122, 140))
+    number = Type(layout.pt(0.019), "bold")
+    item = Type(layout.pt(0.022))
+    row_h = int(item.size * 1.72)
+    list_w = layout.content_width - (slab_w + deck_gap if tag else 0)
+    deck_h = layout.px(0.020) + row_h * len(rows) if rows else 0
+    if tag:
+        tag_face, tag_lines, _ = fit_headline(tag, layout, slab_w - slab_pad * 2, 2, 0.050)
+        slab_h = max(layout.px(0.110), slab_pad * 2 + tag_face.block(tag_lines))
+        deck_h = max(deck_h, slab_h)
+
+    block = eyebrow.ink + gap + head.block(lines) + (gap + deck_h if deck_h else 0)
+    y = layout.center(block, 0.44)
+
+    eyebrow.text(draw, layout.margin, y, "FEATURE", palette.accent)
+    top = y + eyebrow.ink + gap
+    for position, line in enumerate(lines):
+        head.text(draw, layout.margin + (layout.px(0.030) if position == 1 else 0),
+                  top + position * head.leading, line, palette.ink)
+    y = top + head.block(lines) + gap
+    if not deck_h:
+        return layer
+
+    if tag:
+        slab_x = layout.width - layout.margin - slab_w
+        draw.rectangle([slab_x, y, slab_x + slab_w, y + slab_h], fill=palette.accent)
+        tag_face.lines(draw, tag_lines, slab_x + slab_pad,
+                       y + (slab_h - tag_face.block(tag_lines)) // 2, palette.ink)
+
+    if rows:
+        draw.line([(layout.margin, y), (layout.margin + list_w, y)],
+                  fill=palette.hairline, width=max(1, layout.px(0.0018)))
+        for position, word in enumerate(rows):
+            row = y + layout.px(0.020) + position * row_h
+            number.text(draw, layout.margin, row, f"{position + 1:02d}",
+                        palette.accent if position == 0 else palette.muted)
+            item.text(draw, layout.margin + layout.px(0.056), row, word,
+                      palette.ink if position == 0 else palette.muted)
     return layer
 
 
-def _card(layout: Layout, scene, palette: Palette) -> Image.Image:
-    """Information card: one point, chips, sized to its own content."""
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+def _card(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Information card: numbered badge, one point, chips, sized to its own content."""
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
-    pad = layout.px(0.045)
-    width = int(layout.content_width * 0.98)
-    font, lines, line_height = fit(scene.on_screen, layout, width - pad * 2, 3, 0.064)
-    chip_font = load(layout.px(0.021))
-    chips = scene.keywords[:4]
-    chip_h = layout.px(0.044)
-    height = pad * 2 + layout.px(0.020) + len(lines) * line_height + (
-        layout.px(0.034) + chip_h if chips else 0)
+    pad = layout.px(0.048)
+    width = layout.text_width
+    inner = width - pad * 2
+    badge = layout.px(0.058)
+    # The headline starts right of the badge, so its measure must exclude that inset.
+    inset = badge + layout.px(0.028)
+    head, lines, _ = fit_headline(scene.on_screen, layout, inner - inset, 3, 0.074, leading=1.26)
+    badge_face = Type(layout.pt(0.026), "bold")
+    words = scene.keywords[:4]
+    chip_face = Type(layout.pt(0.021))
+    chip_h = chip_height(layout, chip_face)
+    body_h = max(badge, head.block(lines))
+    height = pad * 2 + body_h + (layout.px(0.036) + chip_h if words else 0)
     x = (layout.width - width) // 2
-    y = int(layout.height * 0.46) - height // 2
-    draw.rounded_rectangle([x + layout.px(0.006), y + layout.px(0.012), x + width + layout.px(0.006),
+    y = layout.center(height, 0.47)
+
+    draw.rounded_rectangle([x + layout.px(0.005), y + layout.px(0.012), x + width + layout.px(0.005),
                             y + height + layout.px(0.012)],
-                           radius=layout.px(0.028), fill=(228, 224, 214))
-    draw.rounded_rectangle([x, y, x + width, y + height], radius=layout.px(0.028),
-                           fill=(255, 255, 255))
-    circle = layout.px(0.050)
-    draw.ellipse([x + pad, y + pad, x + pad + circle, y + pad + circle], fill=palette.accent)
-    ty = y + pad + layout.px(0.016)
-    for line in lines:
-        draw.text((x + pad + circle + layout.px(0.030), ty), line, font=font, fill=palette.ink)
-        ty += line_height
-    if chips:
-        cx = x + pad
-        cy = y + height - pad - chip_h
-        for label in chips:
-            w = measure(chip_font, label) + layout.px(0.030)
-            if cx + w > x + width - pad:
-                break
-            draw.rounded_rectangle([cx, cy, cx + w, cy + chip_h], radius=chip_h // 2,
-                                   fill=(243, 240, 233))
-            draw.text((cx + layout.px(0.015), cy + layout.px(0.008)), label, font=chip_font,
-                      fill=(88, 98, 118))
-            cx += w + layout.px(0.016)
+                           radius=layout.px(0.028), fill=palette.wash)
+    draw.rounded_rectangle([x, y, x + width, y + height], radius=layout.px(0.028), fill=(255, 255, 255))
+    draw.ellipse([x + pad, y + pad, x + pad + badge, y + pad + badge], fill=palette.accent)
+    number = f"{index + 1:02d}"
+    badge_face.text(draw, x + pad + (badge - badge_face.width(number)) // 2,
+                    y + pad + (badge - badge_face.ink) // 2, number, (255, 255, 255))
+
+    head.lines(draw, lines, x + pad + inset, y + pad + (body_h - head.block(lines)) // 2, palette.ink)
+    if words:
+        chips(draw, layout, words, x + pad, y + height - pad - chip_h, chip_face,
+              palette.wash, palette.ink, inner)
     return layer
 
 
 def _immersive(layout: Layout, scene, palette: Palette, stage: int) -> Image.Image:
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+    """Full-bleed statement on deep ground; the live keyword rides an accent pill."""
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
-    font, lines, line_height = fit(scene.on_screen, layout, layout.content_width, 3, 0.100)
-    block = len(lines) * line_height
-    y = int(layout.height * 0.44) - block // 2
-    for line in lines:
-        draw.text((layout.margin, y), line, font=font, fill=palette.paper)
-        y += line_height
-    keywords = scene.keywords[:4]
-    if keywords:
-        shown = keywords[max(0, min(stage, len(keywords) - 1))]
-        chip = load(layout.px(0.028))
-        w = measure(chip, shown) + layout.px(0.046)
-        top = y + layout.px(0.036)
-        draw.rounded_rectangle([layout.margin, top, layout.margin + w, top + layout.px(0.062)],
-                               radius=layout.px(0.031), fill=palette.accent)
-        draw.text((layout.margin + layout.px(0.023), top + layout.px(0.012)), shown, font=chip,
-                  fill=palette.ink)
-        # Remaining keywords stack quietly under the active chip, keeping density high.
-        rest = load(layout.px(0.022))
-        line = " / ".join(word for word in keywords if word != shown)
-        if line:
-            draw.text((layout.margin, top + layout.px(0.082)), line, font=rest, fill=(150, 164, 188))
+    head, lines, _ = fit_headline(scene.on_screen, layout, layout.text_width, 3, 0.118,
+                                  leading=1.18)
+    words = scene.keywords[:4]
+    gap = layout.px(0.042)
+    pill_h = layout.pt(0.064)
+    quiet = Type(layout.pt(0.024))
+    block = layout.px(0.008) + gap + head.block(lines)
+    if words:
+        block += gap + pill_h + gap + quiet.ink
+    y = layout.center(block, 0.46)
+
+    y += accent_bar(draw, layout, layout.margin, y, 0.10) + gap
+    y = head.lines(draw, lines, layout.margin, y, palette.paper) + gap
+    if not words:
+        return layer
+
+    shown = words[max(0, min(stage, len(words) - 1))]
+    pill_face = Type(layout.pt(0.030), "bold")
+    pill_w = pill_face.width(shown) + layout.pt(0.050)
+    draw.rounded_rectangle([layout.margin, y, layout.margin + pill_w, y + pill_h],
+                           radius=pill_h // 2, fill=palette.accent)
+    pill_face.text(draw, layout.margin + layout.pt(0.025), y + (pill_h - pill_face.ink) // 2,
+                   shown, palette.ink)
+    # Remaining keywords stack quietly under the active pill, keeping density high.
+    rest = " / ".join(word for word in words if word != shown)
+    if rest:
+        quiet.text(draw, layout.margin, y + pill_h + gap, rest, palette.night)
     return layer
 
 
-def _split(layout: Layout, scene, palette: Palette) -> Image.Image:
-    """Comparison frame: solid panel one side, the point on the other."""
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+def _split(layout: Layout, scene, palette: Palette, index: int) -> Image.Image:
+    """Comparison frame: deep panel carries the contrast term, paper carries the point."""
+    del index
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
+    label = scene.keywords[0] if scene.keywords else "对比"
+    rest = scene.keywords[1:4]
+    top = layout.rule_y + layout.px(0.030)
+    edge = layout.px(0.012)
+    gap = layout.px(0.050)
+
     if layout.portrait:
-        panel_h = int(layout.height * 0.26)
-        panel = [0, int(layout.height * 0.19), layout.width, int(layout.height * 0.19) + panel_h]
+        panel_h = int(layout.height * 0.235)
+        panel = [0, top, layout.width, top + panel_h]
         text_x = layout.margin
-        text_y = panel[3] + layout.px(0.052)
         max_width = layout.content_width
     else:
-        panel_w = int(layout.width * 0.34)
-        panel = [0, 0, panel_w, layout.height]
-        text_x = panel_w + layout.px(0.05)
-        text_y = int(layout.height * 0.32)
+        panel_w = int(layout.width * 0.36)
+        panel = [0, top, panel_w, layout.band_top]
+        text_x = panel_w + layout.px(0.060)
         max_width = layout.width - text_x - layout.margin
-    draw.rectangle(panel, fill=palette.deep)
+
+    # Landscape gives the two halves their own column, so both sides can run larger.
+    wide = not layout.portrait
+    lab_face, lab_lines, _ = fit_headline(label, layout, (panel[2] - panel[0]) - layout.px(0.10), 3,
+                                          0.075 if wide else 0.080, leading=1.2)
+    head, lines, _ = fit_headline(scene.on_screen, layout, max_width, 4,
+                                  0.090 if wide else 0.072, leading=1.24)
+    chip_face = Type(layout.pt(0.021))
+    chip_h = chip_height(layout, chip_face)
+    text_h = (head.block(lines) + layout.px(0.032) + layout.px(0.008)
+              + (layout.px(0.034) + chip_h if rest else 0))
+
     if layout.portrait:
-        draw.rectangle([panel[0], panel[3] - layout.px(0.012), panel[2], panel[3]], fill=palette.accent)
+        # Centre panel + text as one group, so the band does not float in the middle.
+        panel[1] = layout.center(panel_h + gap + text_h, 0.42)
+        panel[3] = panel[1] + panel_h
+        text_y = panel[3] + gap
     else:
-        draw.rectangle([panel[2] - layout.px(0.012), 0, panel[2], panel[1]], fill=palette.accent)
-    label = scene.keywords[0] if scene.keywords else "对比"
-    lab_font, lab_lines, lab_line = fit(label, layout, (panel[2] - panel[0]) - layout.px(0.09), 3, 0.056)
-    ly = (panel[1] + panel[3]) // 2 - (len(lab_lines) * lab_line) // 2
-    for line in lab_lines:
-        draw.text(((panel[0] + panel[2]) // 2 - measure(lab_font, line) // 2, ly), line,
-                  font=lab_font, fill=palette.paper)
-        ly += lab_line
-    font, lines, line_height = fit(scene.on_screen, layout, max_width, 4, 0.058)
-    ty = text_y
-    for line in lines:
-        draw.text((text_x, ty), line, font=font, fill=palette.ink)
-        ty += line_height
-    draw.rectangle([text_x, ty + layout.px(0.018), text_x + layout.px(0.10), ty + layout.px(0.025)],
-                   fill=palette.accent)
-    rest = scene.keywords[1:4]
+        text_y = panel[1] + max(0, (panel[3] - panel[1] - text_h) // 2)
+
+    _deep_panel(draw, panel, palette)
+    if layout.portrait:
+        draw.rectangle([panel[0], panel[3] - edge, panel[2], panel[3]], fill=palette.accent)
+    else:
+        draw.rectangle([panel[2] - edge, panel[1], panel[2], panel[3]], fill=palette.accent)
+    for position, line in enumerate(lab_lines):
+        lab_face.text(draw, (panel[0] + panel[2]) // 2 - lab_face.width(line) // 2,
+                      (panel[1] + panel[3] - lab_face.block(lab_lines)) // 2
+                      + position * lab_face.leading, line, palette.paper)
+
+    y = head.lines(draw, lines, text_x, text_y, palette.ink) + layout.px(0.032)
+    y += accent_bar(draw, layout, text_x, y, 0.10) + layout.px(0.034)
     if rest:
-        note = load(layout.px(0.020))
-        yy = ty + layout.px(0.038)
-        for word in rest:
-            draw.text((text_x, yy), "— " + word, font=note, fill=(122, 132, 150))
-            yy += int(note.size * 1.7)
+        chips(draw, layout, rest, text_x, y, chip_face, palette.wash, palette.ink, max_width)
     return layer
 
 
 def _kinetic(layout: Layout, scene, palette: Palette, stage: int) -> Image.Image:
     """Huge keyword type revealed in speaking order; earlier words recede behind it."""
-    layer = Image.new("RGBA", (layout.width, layout.height), (0, 0, 0, 0))
+    layer = _layer(layout)
     draw = ImageDraw.Draw(layer)
     words = (scene.keywords or [scene.on_screen])[:4]
     current = min(max(0, stage), len(words) - 1)
-    y = int(layout.height * 0.22)
-    for index, word in enumerate(words):
-        active = index == current
-        size = 0.132 if active else 0.048
-        font, lines, line_height = fit(word, layout, layout.content_width, 2, size, minimum=0.72)
-        # This style always sits on the dark ground, so the live word must be light.
-        color = palette.paper if active else (116, 130, 156)
-        for line in lines:
-            draw.text((layout.margin, y), line, font=font, fill=color)
-            y += line_height
+    gap = layout.px(0.026)
+    bar_h = max(2, layout.px(0.008))
+    dot = layout.px(0.009)
+    lead = layout.px(0.040)
+
+    blocks: list[tuple[Type, list[str], bool, int]] = []
+    for position, word in enumerate(words[: current + 1]):
+        active = position == current
+        face, lines, _ = fit_headline(word, layout, layout.text_width, 2,
+                                      0.150 if active else 0.050,
+                                      weight="bold" if active else "regular",
+                                      leading=1.16, minimum=0.72)
+        blocks.append((face, lines, active,
+                       face.block(lines) + (layout.px(0.022) + bar_h if active else 0)))
+
+    block = dot * 2 + lead + sum(item[3] for item in blocks) + gap * (len(blocks) - 1)
+    y = layout.center(block, 0.45)
+
+    for position in range(len(words)):
+        cx = layout.margin + position * (dot * 2 + layout.px(0.012))
+        draw.ellipse([cx, y, cx + dot * 2, y + dot * 2],
+                     fill=palette.accent if position == current else palette.night)
+    y += dot * 2 + lead
+
+    for face, lines, active, height in blocks:
+        y = face.lines(draw, lines, layout.margin, y, palette.paper if active else palette.night)
         if active:
-            draw.rectangle([layout.margin, y + layout.px(0.010),
-                            layout.margin + layout.px(0.13), y + layout.px(0.017)], fill=palette.accent)
-            y += layout.px(0.034)
-        y += layout.px(0.020)
+            y += layout.px(0.022)
+            draw.rectangle([layout.margin, y, layout.margin + layout.px(0.13), y + bar_h],
+                           fill=palette.accent)
+            y += bar_h
+        y += gap
     return layer
 
 
@@ -463,6 +797,7 @@ class SceneRenderer:
         self.scene = scene
         self.style = scene.layout
         self.dark = self.style in ("immersive", "kinetic")
+        self.index = index
         self.total_duration = timeline.duration
         self.source_line = source_line
         self.stages = self._stage_times(scene)
@@ -472,8 +807,9 @@ class SceneRenderer:
         self._base = base
         self._plates: dict[int, Image.Image] = {}
         self._complete_cache: dict[tuple[int, str], Image.Image] = {}
-        self._captions: dict[str, tuple[Image.Image, int]] = {}
+        self._captions: dict[str, tuple[Image.Image, Image.Image, int]] = {}
         self._progress = progress_strip(self.layout, self.palette, self.dark)
+        self._progress_rgb = self._progress.convert("RGB")
         self._band_top = self.layout.band_top
 
     def _stage_times(self, scene) -> list[float]:
@@ -498,35 +834,39 @@ class SceneRenderer:
                 index = position
         return index
 
+    def _plate_key(self, stage: int) -> int:
+        """Only the staged styles change per keyword; the rest render one plate."""
+        return stage if self.style in ("immersive", "kinetic") else 0
+
     def _plate(self, stage: int) -> Image.Image:
         """Full static frame for one keyword stage; computed at most once."""
-        cached = self._plates.get(stage)
+        key = self._plate_key(stage)
+        cached = self._plates.get(key)
         if cached is not None:
             return cached
         if self.style == "hook":
-            layer = _hook(self.layout, self.scene, self.palette)
+            layer = _hook(self.layout, self.scene, self.palette, self.index)
         elif self.style == "summary":
-            layer = _summary(self.layout, self.scene, self.palette, self.source_line)
+            layer = _summary(self.layout, self.scene, self.palette, self.index, self.source_line)
         elif self.style == "magazine":
-            layer = _magazine(self.layout, self.scene, self.palette)
+            layer = _magazine(self.layout, self.scene, self.palette, self.index)
         elif self.style == "card":
-            layer = _card(self.layout, self.scene, self.palette)
+            layer = _card(self.layout, self.scene, self.palette, self.index)
         elif self.style == "immersive":
-            layer = _immersive(self.layout, self.scene, self.palette, stage)
+            layer = _immersive(self.layout, self.scene, self.palette, key)
         elif self.style == "split":
-            layer = _split(self.layout, self.scene, self.palette)
+            layer = _split(self.layout, self.scene, self.palette, self.index)
         else:
-            layer = _kinetic(self.layout, self.scene, self.palette, stage)
+            layer = _kinetic(self.layout, self.scene, self.palette, key)
         plate = Image.alpha_composite(self._base, layer).convert("RGB")
-        self._plates[stage] = plate
+        self._plates[key] = plate
         return plate
 
-    def _caption(self, text: str) -> tuple[Image.Image, int]:
+    def _caption(self, text: str) -> tuple[Image.Image, Image.Image, int]:
         cached = self._captions.get(text)
         if cached is None:
             strip = caption_band(text, self.layout, self.palette, slim=self.dark)
-            top = self.layout.height - strip.height
-            cached = (strip, top)
+            cached = (strip.convert("RGB"), strip, self.layout.height - strip.height)
             self._captions[text] = cached
         return cached
 
@@ -542,15 +882,15 @@ class SceneRenderer:
         A scene has only a handful of distinct pairs, so a 3-minute render does not
         rebuild the same picture thousands of times.
         """
-        key = (stage, text)
+        key = (self._plate_key(stage), text)
         cached = self._complete_cache.get(key)
         if cached is not None:
             return cached
         plate = self._plate(stage)
         if text:
-            strip, top = self._caption(text)
+            rgb, mask, top = self._caption(text)
             plate = plate.copy()
-            plate.paste(strip.convert("RGB"), (0, top), strip)
+            plate.paste(rgb, (0, top), mask)
         self._complete_cache[key] = plate
         return plate
 
@@ -566,7 +906,9 @@ class SceneRenderer:
         end = layout.margin + (layout.width - layout.margin * 2) * max(0.0, min(1.0, fraction))
         draw.line([(layout.margin, y), (end, y)], fill=(*self.palette.accent, 255),
                   width=max(1, layout.px(0.004)))
+        knob = layout.px(0.0075)
+        draw.ellipse([end - knob, y - knob, end + knob, y + knob], fill=(*self.palette.accent, 255))
         row_top = layout.height - layout.px(0.047)
-        image.paste(self._progress.convert("RGB"), (0, row_top), self._progress)
+        image.paste(self._progress_rgb, (0, row_top), self._progress)
         image.paste(row.convert("RGB"), (0, row_top), row)
         return image
