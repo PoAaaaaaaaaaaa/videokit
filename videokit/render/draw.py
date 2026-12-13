@@ -15,8 +15,8 @@ Two rules keep the look consistent across every style:
 
 Performance matters because a 3-minute cut at 30 fps is ~5,400 frames per aspect.
 So every static layer is pre-rendered once per scene *and per keyword stage*, and a
-finished frame only copies that plate and pastes three small regions (caption strip,
-progress bar). Full-frame alpha compositing is never repeated per frame.
+finished frame reuses that plate in place and updates only the caption/progress strips.
+No full-frame copy or alpha composite is done per frame.
 """
 
 from __future__ import annotations
@@ -1168,20 +1168,24 @@ class SceneRenderer:
         return plate
 
     def frame(self, moment: float) -> Image.Image:
-        """Returns a copy of the cached full frame with only the progress row repainted."""
-        image = self._complete(self._stage_index(moment), self._caption_at(moment)).copy()
-        # Progress: redraw only the thin row instead of compositing the whole frame.
+        """Reuses the cached plate in place; only the narrow progress row changes per frame."""
+        image = self._complete(self._stage_index(moment), self._caption_at(moment))
         layout = self.layout
+        row_top = layout.height - layout.px(0.047)
+        if not hasattr(self, "_progress_restore"):
+            self._progress_restore = {}
+        key = id(image)
+        if key not in self._progress_restore:
+            clean = image.crop((0, row_top, layout.width, row_top + self._progress.height))
+            clean.paste(self._progress_rgb, (0, 0), self._progress)
+            self._progress_restore[key] = clean
+        image.paste(self._progress_restore[key], (0, row_top))
         fraction = moment / max(0.001, self.total_duration)
-        row = Image.new("RGBA", (layout.width, self._progress.height), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(row)
-        y = row.height // 2
         end = layout.margin + (layout.width - layout.margin * 2) * max(0.0, min(1.0, fraction))
-        draw.line([(layout.margin, y), (end, y)], fill=(*self.palette.accent, 255),
+        draw = ImageDraw.Draw(image)
+        y = row_top + self._progress.height // 2
+        draw.line([(layout.margin, y), (end, y)], fill=self.palette.accent,
                   width=max(1, layout.px(0.004)))
         knob = layout.px(0.0075)
-        draw.ellipse([end - knob, y - knob, end + knob, y + knob], fill=(*self.palette.accent, 255))
-        row_top = layout.height - layout.px(0.047)
-        image.paste(self._progress_rgb, (0, row_top), self._progress)
-        image.paste(row.convert("RGB"), (0, row_top), row)
+        draw.ellipse([end - knob, y - knob, end + knob, y + knob], fill=self.palette.accent)
         return image

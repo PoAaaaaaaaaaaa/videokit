@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from collections.abc import Iterable, Iterator
 
 from ..schemas import Timeline
 from .draw import SceneRenderer
@@ -33,7 +34,7 @@ def _audio_inputs(timeline: Timeline, audio_dir: Path) -> list[Path]:
     return sources
 
 
-def encode(timeline: Timeline, renderers: list[SceneRenderer], audio: list[Path], output: Path,
+def encode(timeline: Timeline, renderers: Iterable[SceneRenderer], audio: list[Path], output: Path,
            preview: bool, frames_dir: Path | None = None) -> int:
     """Encodes one aspect in a single FFmpeg pass from generated raw frames."""
     ffmpeg = which("ffmpeg")
@@ -64,8 +65,7 @@ def encode(timeline: Timeline, renderers: list[SceneRenderer], audio: list[Path]
         frames_dir.mkdir(parents=True, exist_ok=True)
         keep_every = max(1, int(timeline.duration * FPS) // 4)
     try:
-        for index, scene in enumerate(timeline.scenes):
-            renderer = renderers[index]
+        for scene, renderer in zip(timeline.scenes, renderers):
             count = max(1, int(round((scene.end - scene.start) * FPS)))
             for frame_index in range(count):
                 moment = scene.start + frame_index / FPS
@@ -85,12 +85,11 @@ def encode(timeline: Timeline, renderers: list[SceneRenderer], audio: list[Path]
     return written
 
 
-def build_renderers(timeline: Timeline, source_line: str) -> list[SceneRenderer]:
+def build_renderers(timeline: Timeline, source_line: str) -> Iterator[SceneRenderer]:
+    # Keep only the active scene's plates, not 18-40 full-resolution caches at once.
     total = len(timeline.scenes)
-    return [
-        SceneRenderer(timeline, scene, index, total, source_line)
-        for index, scene in enumerate(timeline.scenes)
-    ]
+    for index, scene in enumerate(timeline.scenes):
+        yield SceneRenderer(timeline, scene, index, total, source_line)
 
 
 def render(timeline: Timeline, source_line: str, audio_dir: Path, output: Path,
