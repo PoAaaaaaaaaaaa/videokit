@@ -22,6 +22,8 @@ from .schemas import MIN_DURATION, Brief, JobResult, Timeline, geometry
 MAX_TTS_WORKERS = 4
 # A short end card may bridge the last few seconds, but never the whole runtime.
 MAX_END_CARD = 9.0
+# Trailing stillness allowed inside one scene, on top of the 0.35s built-in hold.
+MAX_DEAD_AIR = 0.75
 
 
 def _job_dir(root: Path, brief: Brief) -> Path:
@@ -36,7 +38,8 @@ def _voice_audio(board, settings: Settings, work_dir: Path) -> dict[str, tuple[s
     results: dict[str, tuple[str, float]] = {}
 
     def job(scene):
-        path, duration, _hit = tts_provider.synthesize(scene.voiceover, settings.tts_voice, cache)
+        path, duration, _hit = tts_provider.synthesize(scene.voiceover, settings.tts_voice, cache,
+                                                       settings.tts_rate)
         return scene.id, path, duration
 
     with ThreadPoolExecutor(max_workers=MAX_TTS_WORKERS) as pool:
@@ -51,27 +54,37 @@ def _variants(base: Timeline, brief: Brief) -> list[tuple[str, Timeline]]:
     return [(aspect, base.variant(aspect, brief.preview)) for aspect in brief.aspects]
 
 
-def _pad_to_minimum(plan: Timeline, board) -> Timeline:
-    """Stretches scene holds (not audio speed) so the cut clears the 3-minute floor.
+def _close_to_minimum(plan: Timeline, board,
+                      audio: dict[str, tuple[str, float]]) -> tuple[Timeline, list[str]]:
+    """Bridges a short cut with an end card instead of freezing every scene.
 
-    Extra time is spread over the longest scenes as breathing room, which reads as
-    deliberate pacing rather than a stalled video. Audio is padded by the encoder.
+    Earlier versions spread the deficit over all scenes, which gave every scene a
+    long still tail: spoken words stop, the picture does not move, and the cut reads
+    as padded. Dead air is now capped per scene, so the only legal way to reach three
+    minutes is more script; a short board gets one end card and is reported.
     """
-    if plan.duration >= MIN_DURATION or not plan.scenes:
-        return plan
+    notes: list[str] = []
+    if plan.scenes:
+        worst = max(scene.end - scene.start - audio[scene.id][1] for scene in plan.scenes)
+        if worst > MAX_DEAD_AIR + 0.05:
+            notes.append(f"dead air {worst:.1f}s in one scene (cap {MAX_DEAD_AIR:.1f}s)")
+    if plan.duration >= MIN_DURATION:
+        return plan, notes
     deficit = MIN_DURATION - plan.duration
-    weights = [max(0.001, scene.end - scene.start) for scene in plan.scenes]
-    total = sum(weights)
-    cursor = 0.0
-    for scene, weight in zip(plan.scenes, weights):
-        length = (scene.end - scene.start) + deficit * weight / total
-        scene.captions = _shift_captions(scene.captions, cursor, length)
-        scene.start = round(cursor, 2)
-        scene.end = round(cursor + length, 2)
-        cursor += length
-    plan.duration = round(cursor, 2)
+    if not plan.scenes:
+        return plan, notes
     del board
-    return plan
+    # Last scene holds a card for the remaining seconds, up to the end-card cap.
+    card = min(MAX_END_CARD, deficit)
+    last = plan.scenes[-1]
+    last.captions = _shift_captions(last.captions, last.start, (last.end - last.start) + card)
+    last.end = round(last.end + card, 2)
+    plan.duration = round(plan.duration + card, 2)
+    remaining = round(MIN_DURATION - plan.duration, 2)
+    if remaining > 0.05:
+        notes.append(f"narration covers {plan.duration:.0f}s of the {MIN_DURATION}s floor; "
+                     f"{remaining:.0f}s short")
+    return plan, notes
 
 
 def _shift_captions(captions, start: float, length: float):
@@ -150,7 +163,8 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     stage_start = time.time()
     width, height = geometry(brief.aspects[0], brief.preview)
     base = timeline_stage.build(board, audio, settings.tts_voice, brief.duration, width, height, brief.aspects)
-    base = _pad_to_minimum(base, board)
+    base, pacing_notes = _close_to_minimum(base, board, audio)
+    timings["pacing_notes"] = float(len(pacing_notes))
     if base.duration < MIN_DURATION - 0.5:
         return JobResult(
             job_id=work_dir.name, status="needs_review", template=brief.template,
