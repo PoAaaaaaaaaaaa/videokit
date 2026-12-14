@@ -111,17 +111,31 @@ jobs:
                   return int(response.headers.get("Content-Length") or 0)
 
           def grab(url: str, start: int, end: int, target: Path) -> None:
-              """Fetches one byte range, refusing a full-body answer.
+              """Fetches one byte range, verifying the byte count and retrying.
 
-              A 200 here means the CDN ignored the range and is sending the whole file;
-              splicing that into a middle chunk would corrupt the result silently.
+              Two failures are real here and both are transient: a 200 means the CDN
+              ignored the range, and a short read means it closed the connection early.
+              Either way the chunk is retried a few times instead of discarding the file.
               """
-              request = urllib.request.Request(
-                  url, headers={"Range": f"bytes={start}-{end}"})
-              with urllib.request.urlopen(request, timeout=600) as response:
-                  if response.status != 206:
-                      raise RuntimeError(f"range ignored (status {response.status})")
-                  target.write_bytes(response.read())
+              expected = end - start + 1
+              last = ""
+              for attempt in range(6):
+                  request = urllib.request.Request(
+                      url, headers={"Range": f"bytes={start}-{end}"})
+                  try:
+                      with urllib.request.urlopen(request, timeout=900) as response:
+                          if response.status != 206:
+                              last = f"range ignored (status {response.status})"
+                          else:
+                              body = response.read()
+                              if len(body) == expected:
+                                  target.write_bytes(body)
+                                  return
+                              last = f"short read {len(body)}/{expected}"
+                  except Exception as error:
+                      last = f"{type(error).__name__}: {error}"
+                  time.sleep(2 + attempt * 2)
+              raise RuntimeError(f"chunk {start}-{end}: {last}")
 
           def fetch(remote: str, local: str) -> None:
               target = dest / local
@@ -138,11 +152,18 @@ jobs:
               # this CDN answers a ranged request for a small file with the whole body,
               # so a chunk thread would find nothing to merge.
               if total < (8 << 20):
-                  with urllib.request.urlopen(url, timeout=600) as response:
-                      target.write_bytes(response.read())
-                  if target.stat().st_size != total:
-                      raise RuntimeError(
-                          f"{local}: size {target.stat().st_size} != {total}")
+                  for attempt in range(4):
+                      try:
+                          with urllib.request.urlopen(url, timeout=600) as response:
+                              body = response.read()
+                          if len(body) == total:
+                              target.write_bytes(body)
+                              break
+                      except Exception:
+                          pass
+                      time.sleep(2 + attempt)
+                  else:
+                      raise RuntimeError(f"{local}: could not fetch {total} bytes")
                   print(f"done     {local} {total/1e6:.1f} MB (single stream)", flush=True)
                   return
 
