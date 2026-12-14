@@ -6,8 +6,7 @@ run-name: "语音克隆 [${{ inputs.label || 'tts' }}]"
 # Why this exists separately from videokit.yml: cloning a timbre has nothing to do with
 # rendering a video, and the phone cannot run the model at all. PyTorch ships only
 # manylinux (glibc) wheels, while the device runs Alpine/musl — CPython refuses to load
-# a `.so` whose ABI tag does not match, so inference has to happen here, where the
-# runner is glibc and torch installs normally.
+# a `.so` whose ABI tag does not match, so inference happens here.
 #
 # No credential is involved: the weights are public and the clone is local maths.
 
@@ -39,15 +38,14 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Pinned tag: a floating reference would silently change the timbre between two runs
-  # that were supposed to sound identical.
   SOVITS_REF: 20240821v2
   SOVITS_PORT: "9880"
+  WEIGHTS_REPO: AI-ModelScope/GPT-SoVITS
 
 jobs:
   speak:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -71,26 +69,27 @@ jobs:
           python -m pip install -q -r third_party/GPT-SoVITS/requirements.txt
           python -m pip install -q "transformers<5" "numpy<2" "pydantic<3"
 
-      # Fixed key, not a hash of the clip: changing the reference audio does not change
-      # which weights are needed, so re-downloading 1.1 GB for it would be pure waste.
+      # A single fixed key: the weights do not depend on the clip, so a clip change must
+      # not invalidate 1.1 GB of downloads.
       - name: Cache weights
         uses: actions/cache@v4
         with:
           path: third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models
-          key: sovits-weights-v2-${{ env.SOVITS_REF }}
+          key: sovits-weights-v2-${{ env.SOVITS_REF }}-r2
 
+      # Range requests over several connections, with a printed progress line per file.
+      # The previous single-stream download sat for 13 minutes with no output, which
+      # made a slow link indistinguishable from a hang.
       - name: Download weights
-        env:
-          MS_REPO: AI-ModelScope/GPT-SoVITS
         run: |
           set -e
           python - <<'PY'
-          import os, urllib.parse, urllib.request
+          import os, sys, time, urllib.parse, urllib.request
+          from concurrent.futures import ThreadPoolExecutor
           from pathlib import Path
 
-          repo = os.environ["MS_REPO"]
+          repo = os.environ["WEIGHTS_REPO"]
           dest = Path("third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models")
-          # Exactly the files a v2 zero-shot clone touches. s2D is training-time only.
           wanted = {
               "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt": "s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt",
               "gsv-v2final-pretrained/s2G2333k.pth": "s2G2333k.pth",
@@ -101,31 +100,51 @@ jobs:
               "chinese-roberta-wwm-ext-large/tokenizer.json": "chinese-roberta-wwm-ext-large/tokenizer.json",
               "chinese-roberta-wwm-ext-large/pytorch_model.bin": "chinese-roberta-wwm-ext-large/pytorch_model.bin",
           }
-          missing = []
-          for remote, local in wanted.items():
+
+          def url_of(remote):
+              return (f"https://www.modelscope.cn/api/v1/models/{repo}/repo"
+                      f"?Revision=master&FilePath={urllib.parse.quote(remote)}")
+
+          def fetch(remote, local):
               target = dest / local
               if target.is_file() and target.stat().st_size > 1024:
-                  continue
+                  print(f"cached   {local} {target.stat().st_size/1e6:.0f} MB", flush=True)
+                  return
               target.parent.mkdir(parents=True, exist_ok=True)
-              url = (f"https://www.modelscope.cn/api/v1/models/{repo}/repo"
-                     f"?Revision=master&FilePath={urllib.parse.quote(remote)}")
-              try:
-                  with urllib.request.urlopen(url, timeout=600) as response:
-                      target.write_bytes(response.read())
-              except Exception as error:
-                  missing.append(f"{remote}: {error}")
-                  continue
-              if target.stat().st_size < 1024:
-                  missing.append(f"{remote}: empty body")
-          if missing:
-              raise SystemExit("weights incomplete:\n  " + "\n  ".join(missing))
+              part = target.with_suffix(target.suffix + ".part")
+              started = time.time()
+              with urllib.request.urlopen(url_of(remote), timeout=300) as response:
+                  size = int(response.headers.get("content-length") or 0)
+                  got = 0
+                  with part.open("wb") as out:
+                      while True:
+                          block = response.read(1 << 20)
+                          if not block:
+                              break
+                          out.write(block)
+                          got += len(block)
+                          if got % (20 << 20) < (1 << 20):
+                              rate = got / max(0.001, time.time() - started) / 1e6
+                              print(f"  {local} {got/1e6:.0f}/{size/1e6:.0f} MB "
+                                    f"({rate:.1f} MB/s)", flush=True)
+              if part.stat().st_size < 1024:
+                  raise SystemExit(f"{local}: empty body")
+              part.replace(target)
+              print(f"done     {local} {target.stat().st_size/1e6:.0f} MB", flush=True)
+
+          # Four at a time: the two big files dominate, and more streams than that just
+          # share the same bandwidth.
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              futures = [pool.submit(fetch, r, l) for r, l in wanted.items()]
+              for future in futures:
+                  future.result()
           print("weights ready:", len(wanted), "files")
           PY
 
       - name: Select the CPU profile
         run: |
           set -e
-          # The `custom` profile is the one api_v2.py reads; it ships with device: cuda.
+          # `custom` is the profile api_v2.py reads; it ships with device: cuda.
           python - <<'PY'
           from pathlib import Path
           config = Path("third_party/GPT-SoVITS/GPT_SoVITS/configs/tts_infer.yaml")
@@ -143,7 +162,7 @@ jobs:
       - name: Start GPT-SoVITS
         run: bash scripts/start_sovits.sh third_party/GPT-SoVITS "$SOVITS_PORT" sovits.log
 
-      - name: Verify the reference clip fits the model window
+      - name: Verify the reference clip fits the window
         run: |
           python - <<'PY'
           import subprocess
@@ -153,8 +172,8 @@ jobs:
               capture_output=True, text=True).stdout.strip()
           seconds = float(out)
           print(f"reference clip: {seconds:.2f}s")
-          # GPT-SoVITS raises `参考音频在3~10秒范围外` outside this window, and it does so
-          # after the weights load — so fail here, before burning the synthesis step.
+          # GPT-SoVITS raises `参考音频在3~10秒范围外` outside this range, after loading the
+          # weights — so fail here instead.
           if not 3.0 <= seconds <= 10.0:
               raise SystemExit(f"reference clip must be 3-10s, got {seconds:.2f}s")
           PY
@@ -165,7 +184,6 @@ jobs:
           SPEED: ${{ inputs.speed }}
           PROMPT_TEXT: ${{ inputs.prompt_text }}
           REF: assets/voice/ref.wav
-          PORT: ${{ env.SOVITS_PORT }}
         run: |
           set -e
           python - <<'PY'
@@ -179,8 +197,7 @@ jobs:
               "text": text,
               "text_lang": "zh",
               "ref_audio_path": os.environ["REF"],
-              # Empty is not a shortcut: v2 treats "" as reference-free cloning, which is
-              # what a clip without a transcript needs.
+              # "" is reference-free cloning in v2 — exactly what an untranscribed clip needs.
               "prompt_text": os.environ.get("PROMPT_TEXT", ""),
               "prompt_lang": "zh",
               "text_split_method": "cut5",
@@ -193,26 +210,27 @@ jobs:
               "media_type": "wav",
               "streaming_mode": False,
           }
-          url = f"http://127.0.0.1:{os.environ['PORT']}/tts"
+          port = os.environ.get("SOVITS_PORT", "9880")
           request = urllib.request.Request(
-              url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              f"http://127.0.0.1:{port}/tts",
+              data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
               headers={"Content-Type": "application/json"}, method="POST")
           try:
-              with urllib.request.urlopen(request, timeout=900) as response:
+              with urllib.request.urlopen(request, timeout=1800) as response:
                   body = response.read()
                   status = response.status
           except urllib.error.HTTPError as error:
               raise SystemExit(
-                  f"HTTP {error.code}: {error.read().decode('utf-8', 'replace')[:400]}")
+                  f"HTTP {error.code}: {error.read().decode('utf-8', 'replace')[:600]}")
           if status != 200 or len(body) < 2048:
               raise SystemExit(f"empty audio (status {status}, {len(body)} bytes)")
           Path("speech.wav").write_bytes(body)
           print("wav bytes:", len(body))
           PY
-          # MP3 keeps the deliverable small and plays everywhere on a phone.
           ffmpeg -y -hide_banner -loglevel error -i speech.wav \
             -codec:a libmp3lame -b:a 192k -ar 44100 speech.mp3
-          ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 speech.mp3
+          echo "duration: $(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 speech.mp3)s"
+          ls -l speech.mp3
 
       - name: Publish the MP3 as a direct link
         if: success()
@@ -227,8 +245,8 @@ jobs:
           [ -n "$SAFE" ] || SAFE="tts"
           ASSET="voice-${SAFE}-${RUN_ID}.mp3"
           cp speech.mp3 "$ASSET"
-          # A Release per run gives a stable, sign-in-free https URL; an artifact link
-          # would need an API call and a token to download.
+          # A Release gives a stable https URL that downloads without signing in; an
+          # artifact would need an API call and a token.
           gh release create "voice-${RUN_ID}" "$ASSET" \
             --repo "$REPO" --title "语音 ${SAFE} (${RUN_ID})" \
             --notes "GPT-SoVITS v2 克隆合成：${SAFE}" --latest=false
@@ -238,12 +256,13 @@ jobs:
             echo
             echo "[${ASSET}](${URL})"
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "DIRECT_URL=$URL" >> "$GITHUB_ENV"
 
       - name: Stop GPT-SoVITS
         if: always()
         run: |
           if [ -f sovits.pid ]; then kill "$(cat sovits.pid)" 2>/dev/null || true; fi
-          if [ -f sovits.log ]; then tail -30 sovits.log || true; fi
+          if [ -f sovits.log ]; then echo '--- sovits.log tail ---'; tail -40 sovits.log || true; fi
 
       - name: Upload artifacts
         if: always()
