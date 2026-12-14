@@ -110,12 +110,15 @@ jobs:
               with urllib.request.urlopen(request, timeout=60) as response:
                   return int(response.headers.get("Content-Length") or 0)
 
-          def grab(url: str, start: int, end: int, target: Path, index: int) -> None:
+          def grab(url: str, start: int, end: int, target: Path) -> None:
+              """Fetches one byte range, refusing a full-body answer.
+
+              A 200 here means the CDN ignored the range and is sending the whole file;
+              splicing that into a middle chunk would corrupt the result silently.
+              """
               request = urllib.request.Request(
                   url, headers={"Range": f"bytes={start}-{end}"})
               with urllib.request.urlopen(request, timeout=600) as response:
-                  # A server that ignores Range would send the whole file; writing it into
-                  # a middle chunk would corrupt the result, so that is refused loudly.
                   if response.status != 206:
                       raise RuntimeError(f"range ignored (status {response.status})")
                   target.write_bytes(response.read())
@@ -131,29 +134,49 @@ jobs:
               total = size_of(url)
               if total <= 0:
                   raise RuntimeError(f"{local}: no Content-Length")
-              # Small files are cheaper as one request than as eight.
-              parts = 1 if total < (8 << 20) else CHUNKS
-              step = total // parts
+              # Anything smaller than one chunk goes down in a single plain request:
+              # this CDN answers a ranged request for a small file with the whole body,
+              # so a chunk thread would find nothing to merge.
+              if total < (8 << 20):
+                  with urllib.request.urlopen(url, timeout=600) as response:
+                      target.write_bytes(response.read())
+                  if target.stat().st_size != total:
+                      raise RuntimeError(
+                          f"{local}: size {target.stat().st_size} != {total}")
+                  print(f"done     {local} {total/1e6:.1f} MB (single stream)", flush=True)
+                  return
+
+              step = total // CHUNKS
               # Keyed on the full relative path: two files can share a basename
               # (config.json under hubert and under roberta), and a shared temp dir made
               # one download delete the other's chunks.
               workdir = target.parent / f".{local.replace('/', '__')}.parts"
               workdir.mkdir(exist_ok=True)
               pieces = []
-              for i in range(parts):
+              for i in range(CHUNKS):
                   begin = i * step
-                  finish = total - 1 if i == parts - 1 else (i + 1) * step - 1
+                  finish = total - 1 if i == CHUNKS - 1 else (i + 1) * step - 1
                   pieces.append((begin, finish, workdir / f"{i}"))
+
+              # Errors travel through a queue: an exception raised inside a thread is
+              # printed by the interpreter but never reaches the caller, which is how
+              # the previous run "failed" with no actionable message.
+              failures: list[str] = []
 
               def run(piece):
                   begin, finish, path = piece
-                  grab(url, begin, finish, path, int(path.name))
+                  try:
+                      grab(url, begin, finish, path)
+                  except Exception as error:
+                      failures.append(f"chunk {path.name}: {error}")
 
               threads = [threading.Thread(target=run, args=(p,)) for p in pieces]
               for thread in threads:
                   thread.start()
               for thread in threads:
                   thread.join()
+              if failures:
+                  raise RuntimeError("; ".join(failures[:3]))
               with target.open("wb") as out:
                   for _, _, path in pieces:
                       out.write(path.read_bytes())
