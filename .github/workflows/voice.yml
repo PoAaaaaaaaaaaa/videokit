@@ -67,7 +67,9 @@ jobs:
           set -e
           git clone --depth 1 --branch "$SOVITS_REF" https://github.com/RVC-Boss/GPT-SoVITS third_party/GPT-SoVITS
           python -m pip install -q -r third_party/GPT-SoVITS/requirements.txt
-          python -m pip install -q "transformers<5" "numpy<2" "pydantic<3"
+          # `soxr`: newer transformers imports it from `audio_utils`, and without it
+          # `from transformers import HubertModel` fails at the end of a long traceback.
+          python -m pip install -q "transformers<5" "numpy<2" "pydantic<3" soxr
 
       # The pinned tag uses `Tuple` in annotations while its typing import is commented
       # out, so the API cannot even import. Repairing the snapshot beats vendoring a
