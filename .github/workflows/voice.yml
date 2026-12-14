@@ -1,0 +1,258 @@
+name: voice
+run-name: "语音克隆 [${{ inputs.label || 'tts' }}]"
+
+# One sentence in, one MP3 out.
+#
+# Why this exists separately from videokit.yml: cloning a timbre has nothing to do with
+# rendering a video, and the phone cannot run the model at all. PyTorch ships only
+# manylinux (glibc) wheels, while the device runs Alpine/musl — CPython refuses to load
+# a `.so` whose ABI tag does not match, so inference has to happen here, where the
+# runner is glibc and torch installs normally.
+#
+# No credential is involved: the weights are public and the clone is local maths.
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "要念的句子"
+        required: true
+        default: ""
+      label:
+        description: "简短标识，用于文件名与 Release 名称"
+        required: false
+        default: "tts"
+      speed:
+        description: "语速倍数，1.0 为原速"
+        required: false
+        default: "1.0"
+      prompt_text:
+        description: "参考音的文字内容（可选；GPT-SoVITS v2 可留空）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: voice-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  # Pinned tag: a floating reference would silently change the timbre between two runs
+  # that were supposed to sound identical.
+  SOVITS_REF: 20240821v2
+  SOVITS_PORT: "9880"
+
+jobs:
+  speak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install ffmpeg and torch (CPU)
+        run: |
+          set -e
+          (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg git-lfs) & SYS=$!
+          (python -m pip install --upgrade pip -q && python -m pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu) & PY=$!
+          wait "$SYS"
+          wait "$PY"
+
+      - name: Fetch GPT-SoVITS runtime
+        run: |
+          set -e
+          git clone --depth 1 --branch "$SOVITS_REF" https://github.com/RVC-Boss/GPT-SoVITS third_party/GPT-SoVITS
+          python -m pip install -q -r third_party/GPT-SoVITS/requirements.txt
+          python -m pip install -q "transformers<5" "numpy<2" "pydantic<3"
+
+      # Fixed key, not a hash of the clip: changing the reference audio does not change
+      # which weights are needed, so re-downloading 1.1 GB for it would be pure waste.
+      - name: Cache weights
+        uses: actions/cache@v4
+        with:
+          path: third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models
+          key: sovits-weights-v2-${{ env.SOVITS_REF }}
+
+      - name: Download weights
+        env:
+          MS_REPO: AI-ModelScope/GPT-SoVITS
+        run: |
+          set -e
+          python - <<'PY'
+          import os, urllib.parse, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["MS_REPO"]
+          dest = Path("third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models")
+          # Exactly the files a v2 zero-shot clone touches. s2D is training-time only.
+          wanted = {
+              "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt": "s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt",
+              "gsv-v2final-pretrained/s2G2333k.pth": "s2G2333k.pth",
+              "chinese-hubert-base/config.json": "chinese-hubert-base/config.json",
+              "chinese-hubert-base/preprocessor_config.json": "chinese-hubert-base/preprocessor_config.json",
+              "chinese-hubert-base/pytorch_model.bin": "chinese-hubert-base/pytorch_model.bin",
+              "chinese-roberta-wwm-ext-large/config.json": "chinese-roberta-wwm-ext-large/config.json",
+              "chinese-roberta-wwm-ext-large/tokenizer.json": "chinese-roberta-wwm-ext-large/tokenizer.json",
+              "chinese-roberta-wwm-ext-large/pytorch_model.bin": "chinese-roberta-wwm-ext-large/pytorch_model.bin",
+          }
+          missing = []
+          for remote, local in wanted.items():
+              target = dest / local
+              if target.is_file() and target.stat().st_size > 1024:
+                  continue
+              target.parent.mkdir(parents=True, exist_ok=True)
+              url = (f"https://www.modelscope.cn/api/v1/models/{repo}/repo"
+                     f"?Revision=master&FilePath={urllib.parse.quote(remote)}")
+              try:
+                  with urllib.request.urlopen(url, timeout=600) as response:
+                      target.write_bytes(response.read())
+              except Exception as error:
+                  missing.append(f"{remote}: {error}")
+                  continue
+              if target.stat().st_size < 1024:
+                  missing.append(f"{remote}: empty body")
+          if missing:
+              raise SystemExit("weights incomplete:\n  " + "\n  ".join(missing))
+          print("weights ready:", len(wanted), "files")
+          PY
+
+      - name: Select the CPU profile
+        run: |
+          set -e
+          # The `custom` profile is the one api_v2.py reads; it ships with device: cuda.
+          python - <<'PY'
+          from pathlib import Path
+          config = Path("third_party/GPT-SoVITS/GPT_SoVITS/configs/tts_infer.yaml")
+          lines = []
+          for line in config.read_text(encoding="utf-8").splitlines():
+              stripped = line.strip()
+              if stripped.startswith("device:"):
+                  line = line[: len(line) - len(line.lstrip())] + "device: cpu"
+              elif stripped.startswith("is_half:"):
+                  line = line[: len(line) - len(line.lstrip())] + "is_half: false"
+              lines.append(line)
+          config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+      - name: Start GPT-SoVITS
+        run: bash scripts/start_sovits.sh third_party/GPT-SoVITS "$SOVITS_PORT" sovits.log
+
+      - name: Verify the reference clip fits the model window
+        run: |
+          python - <<'PY'
+          import subprocess
+          out = subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=nw=1:nk=1", "assets/voice/ref.wav"],
+              capture_output=True, text=True).stdout.strip()
+          seconds = float(out)
+          print(f"reference clip: {seconds:.2f}s")
+          # GPT-SoVITS raises `参考音频在3~10秒范围外` outside this window, and it does so
+          # after the weights load — so fail here, before burning the synthesis step.
+          if not 3.0 <= seconds <= 10.0:
+              raise SystemExit(f"reference clip must be 3-10s, got {seconds:.2f}s")
+          PY
+
+      - name: Synthesize
+        env:
+          TEXT: ${{ inputs.text }}
+          SPEED: ${{ inputs.speed }}
+          PROMPT_TEXT: ${{ inputs.prompt_text }}
+          REF: assets/voice/ref.wav
+          PORT: ${{ env.SOVITS_PORT }}
+        run: |
+          set -e
+          python - <<'PY'
+          import json, os, urllib.error, urllib.request
+          from pathlib import Path
+
+          text = os.environ["TEXT"].strip()
+          if not text:
+              raise SystemExit("text is empty")
+          payload = {
+              "text": text,
+              "text_lang": "zh",
+              "ref_audio_path": os.environ["REF"],
+              # Empty is not a shortcut: v2 treats "" as reference-free cloning, which is
+              # what a clip without a transcript needs.
+              "prompt_text": os.environ.get("PROMPT_TEXT", ""),
+              "prompt_lang": "zh",
+              "text_split_method": "cut5",
+              "batch_size": 1,
+              "speed_factor": float(os.environ.get("SPEED") or 1.0),
+              "fragment_interval": 0.3,
+              "seed": -1,
+              "parallel_infer": True,
+              "repetition_penalty": 1.35,
+              "media_type": "wav",
+              "streaming_mode": False,
+          }
+          url = f"http://127.0.0.1:{os.environ['PORT']}/tts"
+          request = urllib.request.Request(
+              url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+              headers={"Content-Type": "application/json"}, method="POST")
+          try:
+              with urllib.request.urlopen(request, timeout=900) as response:
+                  body = response.read()
+                  status = response.status
+          except urllib.error.HTTPError as error:
+              raise SystemExit(
+                  f"HTTP {error.code}: {error.read().decode('utf-8', 'replace')[:400]}")
+          if status != 200 or len(body) < 2048:
+              raise SystemExit(f"empty audio (status {status}, {len(body)} bytes)")
+          Path("speech.wav").write_bytes(body)
+          print("wav bytes:", len(body))
+          PY
+          # MP3 keeps the deliverable small and plays everywhere on a phone.
+          ffmpeg -y -hide_banner -loglevel error -i speech.wav \
+            -codec:a libmp3lame -b:a 192k -ar 44100 speech.mp3
+          ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 speech.mp3
+
+      - name: Publish the MP3 as a direct link
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          LABEL: ${{ inputs.label }}
+        run: |
+          set -e
+          SAFE=$(printf '%s' "$LABEL" | tr -cs 'A-Za-z0-9_-' '-' | cut -c1-40)
+          [ -n "$SAFE" ] || SAFE="tts"
+          ASSET="voice-${SAFE}-${RUN_ID}.mp3"
+          cp speech.mp3 "$ASSET"
+          # A Release per run gives a stable, sign-in-free https URL; an artifact link
+          # would need an API call and a token to download.
+          gh release create "voice-${RUN_ID}" "$ASSET" \
+            --repo "$REPO" --title "语音 ${SAFE} (${RUN_ID})" \
+            --notes "GPT-SoVITS v2 克隆合成：${SAFE}" --latest=false
+          URL="https://github.com/${REPO}/releases/download/voice-${RUN_ID}/${ASSET}"
+          {
+            echo "## 直接下载"
+            echo
+            echo "[${ASSET}](${URL})"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop GPT-SoVITS
+        if: always()
+        run: |
+          if [ -f sovits.pid ]; then kill "$(cat sovits.pid)" 2>/dev/null || true; fi
+          if [ -f sovits.log ]; then tail -30 sovits.log || true; fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-output
+          retention-days: 7
+          path: |
+            speech.wav
+            speech.mp3
+            sovits.log
+          if-no-files-found: warn
