@@ -69,6 +69,19 @@ jobs:
           python -m pip install -q -r third_party/GPT-SoVITS/requirements.txt
           python -m pip install -q "transformers<5" "numpy<2" "pydantic<3"
 
+      # The pinned tag uses `Tuple` in annotations while its typing import is commented
+      # out, so the API cannot even import. Repairing the snapshot beats vendoring a
+      # fork; the fixer is idempotent and reports what it touched.
+      - name: Repair upstream typing imports
+        run: |
+          set -e
+          python scripts/fix_typing.py third_party/GPT-SoVITS
+          # Prove the module graph now imports, before waiting on a server to start.
+          cd third_party/GPT-SoVITS && python -c "
+          from GPT_SoVITS.TTS_infer_pack.TTS import TTS, TTS_Config
+          print('TTS_infer_pack imports OK')
+          "
+
       # A single fixed key: the weight set never changes with the clip, so a clip edit
       # must not throw away 1.1 GB of downloads.
       - name: Cache weights
