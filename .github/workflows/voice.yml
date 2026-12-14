@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models
-          key: sovits-weights-v2-${{ env.SOVITS_REF }}-r3
+          key: sovits-weights-v2-${{ env.SOVITS_REF }}-r4
 
       # Measured on this runner: one connection to ModelScope moves ~0.7 MB/s, so 1.1 GB
       # takes ~26 minutes and looks like a hang. Eight ranged connections in parallel,
@@ -111,8 +111,8 @@ jobs:
           repo = os.environ["WEIGHTS_REPO"]
           dest = Path("third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models")
           wanted = {
-              "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt": "s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt",
-              "gsv-v2final-pretrained/s2G2333k.pth": "s2G2333k.pth",
+              "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt": "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt",
+              "gsv-v2final-pretrained/s2G2333k.pth": "gsv-v2final-pretrained/s2G2333k.pth",
               "chinese-hubert-base/config.json": "chinese-hubert-base/config.json",
               "chinese-hubert-base/preprocessor_config.json": "chinese-hubert-base/preprocessor_config.json",
               "chinese-hubert-base/pytorch_model.bin": "chinese-hubert-base/pytorch_model.bin",
@@ -267,6 +267,37 @@ jobs:
                   line = line[: len(line) - len(line.lstrip())] + "is_half: false"
               lines.append(line)
           config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+      - name: Verify the weights landed where the config points
+        run: |
+          set -e
+          python - <<'PY'
+          from pathlib import Path
+
+          # tts_infer.yaml names these paths outright. A file one directory off only
+          # surfaces as a FileNotFoundError deep inside torch.load, after the API
+          # starts, which reads as a timeout rather than as a layout mistake.
+          root = Path("third_party/GPT-SoVITS/GPT_SoVITS/pretrained_models")
+          expected = [
+              "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt",
+              "gsv-v2final-pretrained/s2G2333k.pth",
+              "chinese-hubert-base/config.json",
+              "chinese-hubert-base/pytorch_model.bin",
+              "chinese-roberta-wwm-ext-large/config.json",
+              "chinese-roberta-wwm-ext-large/tokenizer.json",
+              "chinese-roberta-wwm-ext-large/pytorch_model.bin",
+          ]
+          missing = []
+          for name in expected:
+              path = root / name
+              if path.is_file():
+                  print(f"{path.stat().st_size/1e6:8.1f} MB  {name}")
+              else:
+                  missing.append(name)
+          if missing:
+              raise SystemExit("weights missing:\n  " + "\n  ".join(missing))
+          print("weights layout OK")
           PY
 
       - name: Start GPT-SoVITS
