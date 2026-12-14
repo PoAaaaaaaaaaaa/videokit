@@ -1,0 +1,44 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Network probe
+        run: |
+          python - <<'PY'
+          import socket, time, urllib.parse, urllib.request
+          for host in ["www.modelscope.cn", "github.com"]:
+              t = time.time()
+              try:
+                  s = socket.create_connection((host, 443), timeout=10); s.close()
+                  print(f"{host}: TCP OK {time.time()-t:.2f}s")
+              except Exception as e:
+                  print(f"{host}: TCP FAIL {type(e).__name__} {e}")
+          remote = "chinese-hubert-base/config.json"
+          url = ("https://www.modelscope.cn/api/v1/models/AI-ModelScope/GPT-SoVITS/repo"
+                 f"?Revision=master&FilePath={urllib.parse.quote(remote)}")
+          t = time.time()
+          try:
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  body = r.read()
+              print(f"small json {len(body)} bytes in {time.time()-t:.2f}s")
+          except Exception as e:
+              print(f"small json FAIL {type(e).__name__} {e}")
+          # throughput sample on the biggest asset, 20 MB cap
+          remote = "chinese-hubert-base/pytorch_model.bin"
+          url = ("https://www.modelscope.cn/api/v1/models/AI-ModelScope/GPT-SoVITS/repo"
+                 f"?Revision=master&FilePath={urllib.parse.quote(remote)}")
+          t = time.time(); got = 0
+          try:
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  while got < 20_000_000:
+                      block = r.read(1 << 20)
+                      if not block: break
+                      got += len(block)
+              rate = got / max(0.001, time.time() - t) / 1e6
+              print(f"bulk {got/1e6:.0f} MB in {time.time()-t:.1f}s = {rate:.2f} MB/s")
+          except Exception as e:
+              print(f"bulk FAIL {type(e).__name__} {e} after {time.time()-t:.1f}s ({got/1e6:.0f} MB)")
+          PY
