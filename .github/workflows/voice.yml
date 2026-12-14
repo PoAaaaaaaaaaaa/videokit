@@ -134,7 +134,10 @@ jobs:
               # Small files are cheaper as one request than as eight.
               parts = 1 if total < (8 << 20) else CHUNKS
               step = total // parts
-              workdir = target.parent / f".{local}.parts"
+              # Keyed on the full relative path: two files can share a basename
+              # (config.json under hubert and under roberta), and a shared temp dir made
+              # one download delete the other's chunks.
+              workdir = target.parent / f".{local.replace('/', '__')}.parts"
               workdir.mkdir(exist_ok=True)
               pieces = []
               for i in range(parts):
