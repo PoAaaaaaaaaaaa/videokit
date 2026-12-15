@@ -70,7 +70,13 @@ def voxcpm_available() -> bool:
 
     Checking one without the other would report the engine as usable and then fail after
     the model load, which is minutes of wasted work per utterance.
+
+    `VIDEOKIT_VOXCPM_ENABLED=0` forces this off. A runner mounts a shared filesystem, so
+    path probing alone can find a model that the build must not actually use; the switch
+    makes that a decision instead of an accident.
     """
+    if (os.environ.get("VIDEOKIT_VOXCPM_ENABLED") or "1").strip() == "0":
+        return False
     binary = VOXCPM_DIR / "build" / "voxcpm_tts"
     model = VOXCPM_DIR / "voxcpm1.5-q8_0-audiovae-f16.gguf"
     return binary.is_file() and model.is_file()
@@ -199,8 +205,13 @@ def active_engine() -> str:
     Returning the *resolved* engine (not the requested one) lets the caller log what
     actually produced the audio instead of what was hoped for.
     """
-    requested = (os.environ.get("VIDEOKIT_TTS_ENGINE") or "edge").strip().lower()
+    requested = (os.environ.get("VIDEOKIT_TTS_ENGINE") or "").strip().lower()
     if requested in ("voxcpm", "gpt_sovits", "local"):
+        return "voxcpm" if voxcpm_available() else "edge"
+    # Unset is ambiguous: on the phone the installed clone is the intended voice, while a
+    # runner has nothing to clone with. Resolving on availability keeps both honest and
+    # avoids the silent case where a user installs the model and still hears edge.
+    if not requested:
         return "voxcpm" if voxcpm_available() else "edge"
     return "edge"
 
