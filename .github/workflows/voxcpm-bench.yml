@@ -5,36 +5,59 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      - name: Clone VoxCPM.cpp and build
+      - name: Clone VoxCPM.cpp archive and build (no apt, no git clone)
+        timeout-minutes: 8
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq nlohmann-json3-dev cmake g++ ffmpeg
-          git clone --depth 1 https://github.com/bluryar/VoxCPM.cpp.git /tmp/vox
-          cmake -S /tmp/vox -B /tmp/vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF
-          cmake --build /tmp/vox/build --target voxcpm_tts -j $(nproc)
-          ldd /tmp/vox/build/examples/voxcpm_tts
-      - name: Download model
+          set -e
+          cd /tmp
+          curl -fL --connect-timeout 10 --max-time 60 -o vox.tar.gz https://codeload.github.com/bluryar/VoxCPM.cpp/tar.gz/refs/heads/main
+          tar -xzf vox.tar.gz
+          mv VoxCPM.cpp-main vox
+          mkdir -p vox/third_party/json/include/nlohmann
+          curl -fL --connect-timeout 10 --max-time 60 -o vox/third_party/json/include/nlohmann/json.hpp https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp
+          which cmake g++ ffmpeg
+          cmake -S vox -B vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=OFF
+          cmake --build vox/build --target voxcpm_tts -j $(nproc)
+          ldd vox/build/examples/voxcpm_tts
+      - name: Download model from ModelScope (primary) or hf-mirror (fallback)
+        timeout-minutes: 5
         run: |
+          set -e
           mkdir -p models/voxcpm
           python3 - <<'PY2'
           import urllib.request, time, os
-          url='https://hf-mirror.com/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf'
-          t=time.time()
-          urllib.request.urlretrieve(url,'models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')
-          print('model MB', os.path.getsize('models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')/1e6, 'secs', round(time.time()-t,1), flush=True)
+          urls=[
+            'https://www.modelscope.cn/models/bluryar/VoxCPM-GGUF/resolve/master/voxcpm1.5-q8_0-audiovae-f16.gguf',
+            'https://hf-mirror.com/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf',
+            'https://huggingface.co/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf',
+          ]
+          dest='models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf'
+          for url in urls:
+              t=time.time()
+              try:
+                  print('trying',url,flush=True)
+                  urllib.request.urlretrieve(url,dest)
+                  print('model MB', os.path.getsize(dest)/1e6, 'secs', round(time.time()-t,1), flush=True)
+                  break
+              except Exception as e:
+                  print('fail',type(e).__name__,str(e)[:200],flush=True)
+          else:
+              raise SystemExit('all model urls failed')
           PY2
           sha256sum models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf | tee models/voxcpm/SHA256SUMS
       - name: Synthesize benchmark lines
+        timeout-minutes: 6
         run: |
           BIN=/tmp/vox/build/examples/voxcpm_tts
-          $BIN --help 2>&1 | head -60 || true
           REF=/tmp/ref.wav
-          curl -sSL https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav -o $REF
+          curl -sSL --max-time 20 https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav -o $REF
           python3 - "$BIN" "$REF" <<'PY2'
           import subprocess,sys,time,wave,os,concurrent.futures as cf
           binp,ref=sys.argv[1],sys.argv[2]
           text='我刚才发来了短信他让我买这个防盗警报器和玄关辅助锁和外面的感应灯'
+          model=os.path.abspath('models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')
           lines=[
             '在电脑上点一下，沙发另一头的手机怎么跟着动了？今天拆开 scrcpy 看个明白。',
             '启动时，客户端把服务端推进临时目录，用 app_process 以 shell 身份运行。',
@@ -43,37 +66,38 @@ jobs:
             '手机里的 Controller 线程收到消息，交给系统隐藏接口注入，应用就收到触摸。',
             '再看鼠标的反向旅程：点一下，SDL 把它变成控制消息，顺控制 socket 到手机。',
           ]
-          def one(item):
+          def one(item,threads=4):
             i,l=item
             out=f'/tmp/out{i}.wav'
             t=time.time()
-            p=subprocess.run([binp,'--model-path','models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf','--prompt-audio',ref,'--prompt-text',text,'--text',l,'--output',out,'--backend','cpu','--threads','2','--inference-timesteps','10','--cfg-value','2.0'],capture_output=True,text=True,timeout=900)
+            p=subprocess.run([binp,'--model-path',model,'--prompt-audio',ref,'--prompt-text',text,'--text',l,'--output',out,'--backend','cpu','--threads',str(threads),'--inference-timesteps','10','--cfg-value','2.0'],capture_output=True,text=True,timeout=600)
             dt=time.time()-t
             dur=0
             try:
               with wave.open(out) as w: dur=w.getnframes()/w.getframerate()
-            except Exception as e: pass
-            if p.returncode!=0: print('err tail',p.stderr[-800:],p.stdout[-500:],flush=True)
-            return f'line {i}: rc={p.returncode} wall={dt:.2f}s audio={dur:.2f}s chars={len(l)}'
+            except Exception: pass
+            if p.returncode!=0: print('err tail',p.stderr[-800:],p.stdout[-800:],flush=True)
+            return f'line {i}: rc={p.returncode} wall={dt:.2f}s audio={dur:.2f}s chars={len(l)} threads={threads}'
           t0=time.time()
-          for item in enumerate(lines[:2]):
-            print('serial '+one(item),flush=True)
+          print('serial-4thr '+one((0,lines[0]),4),flush=True)
           with cf.ThreadPoolExecutor(max_workers=2) as ex:
-            for res in ex.map(one, list(enumerate(lines))[2:]):
-              print('parallel2 '+res,flush=True)
+            for res in ex.map(lambda it: one(it,2), list(enumerate(lines))[1:5]):
+              print('parallel2x2 '+res,flush=True)
           print('total bench secs',round(time.time()-t0,1),flush=True)
           PY2
       - name: Publish runtime and model to fixed Release tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        timeout-minutes: 5
         run: |
+          set -e
           TAG=voxcpm-runtime-v1
           gh release view $TAG --repo ${{ github.repository }} || gh release create $TAG --repo ${{ github.repository }} --title "VoxCPM 1.5 runtime" --notes "VoxCPM.cpp CPU binary + Q8_0 weights + SHA256" --latest=false
           cp /tmp/vox/build/examples/voxcpm_tts models/voxcpm/
-          ldd /tmp/vox/build/examples/voxcpm_tts | grep -v '=> /lib\|=> /usr/lib\|ld-linux' || true
-          (cd models/voxcpm && sha256sum voxcpm_tts >> SHA256SUMS)
+          cd models/voxcpm
+          sha256sum voxcpm1.5-q8_0-audiovae-f16.gguf voxcpm_tts > SHA256SUMS
+          cat SHA256SUMS
+          cd -
           gh release upload $TAG models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf models/voxcpm/voxcpm_tts models/voxcpm/SHA256SUMS --clobber --repo ${{ github.repository }}
-          mkdir -p /tmp/wavs
-          cp /tmp/out*.wav /tmp/wavs/
-          ffmpeg -y -loglevel error -i /tmp/wavs/out0.wav -i /tmp/wavs/out1.wav -i /tmp/wavs/out2.wav -filter_complex "[0:a][1:a][2:a]concat=n=3:v=0:a=1" /tmp/wavs/sample.mp3
-          gh release upload $TAG /tmp/wavs/sample.mp3 --clobber --repo ${{ github.repository }}
+          ffmpeg -y -loglevel error -i /tmp/out0.wav -i /tmp/out1.wav -i /tmp/out2.wav -filter_complex "[0:a][1:a][2:a]concat=n=3:v=0:a=1" /tmp/sample.mp3
+          gh release upload $TAG /tmp/sample.mp3 --clobber --repo ${{ github.repository }}
