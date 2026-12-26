@@ -56,6 +56,8 @@ class Settings:
         except ValueError:
             tts_rate = DEFAULT_TTS_RATE
         engine = (os.environ.get("VIDEOKIT_TTS_ENGINE") or "edge").strip().lower()
+        if engine == "gpt_sovits":
+            engine = "voxcpm"
         if os.environ.get("FISH_API_KEY") and not os.environ.get("VIDEOKIT_TTS_ENGINE"):
             engine = "fish"
         return cls(

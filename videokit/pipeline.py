@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,13 @@ from .providers import tts as tts_provider
 from .render import encode
 from .schemas import MIN_DURATION, Brief, JobResult, Timeline, geometry
 
-MAX_TTS_WORKERS = 3
+def _tts_workers(engine: str) -> int:
+    if engine == "voxcpm":
+        try:
+            return max(1, min(6, int(os.environ.get("VIDEOKIT_TTS_WORKERS") or "2")))
+        except ValueError:
+            return 4
+    return 3
 # A short end card may bridge the last few seconds, but never the whole runtime.
 MAX_END_CARD = 9.0
 # Trailing stillness allowed inside one scene, on top of the 0.35s built-in hold.
@@ -47,11 +54,14 @@ def _voice_audio(board, settings: Settings, work_dir: Path) -> dict[str, tuple[s
             extra_words=settings.pronunciations,
             engine=settings.tts_engine,
             options={"api_key": settings.fish_api_key, "model": settings.fish_model,
-                     "reference": settings.fish_reference},
+                     "reference": settings.fish_reference,
+                     "ports_file": str(work_dir / ".voxcpm" / "ports.json"),
+                     "repo_ports_file": str(Path.cwd() / ".voxcpm" / "ports.json"),
+                     "strict_engine": os.environ.get("VIDEOKIT_STRICT_TTS", "1") == "1"},
         )
         return scene.id, path, duration, reading
 
-    with ThreadPoolExecutor(max_workers=MAX_TTS_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=_tts_workers(settings.tts_engine)) as pool:
         for scene_id, path, duration, reading in pool.map(job, board.scenes):
             copied = audio_dir / f"{scene_id}.mp3"
             shutil.copyfile(path, copied)

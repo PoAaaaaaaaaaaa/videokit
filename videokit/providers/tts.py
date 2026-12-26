@@ -12,7 +12,8 @@ Two things used to disagree, and both are fixed here.
 
 Two engines are supported behind one signature:
 
-* `edge` — free, keyless, per-utterance caching. The default.
+* `voxcpm` — local VoxCPM 1.5 Q8_0 voice cloning (AI voice model, default on cloud).
+* `edge` — free, keyless, per-utterance caching.
 * `fish` — Fish Audio's hosted Fish Speech models, which take a reference clip for
   the timbre. Same call from CI and from a phone; no local weights, no GPU.
 """
@@ -24,6 +25,8 @@ import json
 import os
 import subprocess
 import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from ..config import DEFAULT_TTS_RATE
@@ -142,6 +145,106 @@ def _synth_fish(text: str, voice: str, destination: Path, rate: float,
     destination.write_bytes(body)
 
 
+_RR_LOCK = threading.Lock()
+_RR_INDEX = 0
+
+
+def _voxcpm_ports(options: dict) -> list[int]:
+    candidates = []
+    env_ports = os.environ.get("VIDEOKIT_VOXCPM_PORTS", "").strip()
+    if env_ports:
+        for piece in env_ports.split(","):
+            if piece.strip().isdigit():
+                candidates.append(int(piece.strip()))
+    for key in ("ports_file", "repo_ports_file"):
+        pf = str(options.get(key) or "").strip()
+        if pf and Path(pf).is_file():
+            try:
+                candidates.extend(json.loads(Path(pf).read_text()).get("ports", []))
+            except Exception:
+                pass
+    uniq = []
+    for p in candidates:
+        if p not in uniq:
+            uniq.append(int(p))
+    if not uniq:
+        raise TTSError("VoxCPM 克隆服务未就绪（无可用端口）；请确认流水线已运行 scripts/voxcpm_setup.py start")
+    return uniq
+
+
+def _synth_voxcpm(text: str, voice: str, destination: Path, rate: float, options: dict) -> None:
+    """Synthesises one line via a running local VoxCPM 1.5 server, then applies atempo.
+
+    `voxcpm-server` itself applies `speed` by linear resampling (pitch shift), so we
+    ask for speed=1.0 and time-stretch with ffmpeg `atempo` which preserves pitch.
+    """
+    import urllib.error
+    import urllib.request
+
+    ports = _voxcpm_ports(options)
+    global _RR_INDEX
+    with _RR_LOCK:
+        start_idx = _RR_INDEX
+        _RR_INDEX = (_RR_INDEX + 1) % len(ports)
+
+    body_bytes = None
+    last_err = None
+    order = ports[start_idx:] + ports[:start_idx]
+    for port in order:
+        payload = {
+            "model": "voxcpm-1.5",
+            "input": text,
+            "voice": str(options.get("voice_id") or "narrator"),
+            "response_format": "wav",
+            "speed": 1.0,
+        }
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/audio/speech",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=600) as resp:
+                body_bytes = resp.read()
+            if body_bytes and len(body_bytes) > 2000:
+                break
+        except Exception as exc:
+            last_err = exc
+            print(f"[voxcpm] server {port} error, trying next port: {str(exc)[:160]}", flush=True)
+            body_bytes = None
+            continue
+        break
+
+    if not body_bytes or len(body_bytes) < 2000:
+        raise TTSError(f"VoxCPM 合成返回空音频或服务不可达：{last_err}")
+
+    raw = destination.parent / f"{destination.stem}.vox{os.getpid()}{threading.get_ident()}.wav"
+    try:
+        raw.write_bytes(body_bytes)
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw)]
+        if rate and abs(float(rate) - 1.0) > 0.01:
+            r = float(rate)
+            # atempo accepts 0.5..2.0; chain for values outside that.
+            while r > 2.0:
+                cmd += ["-filter:a", "atempo=2.0"]
+                r /= 2.0
+            while r < 0.5:
+                cmd += ["-filter:a", "atempo=0.5"]
+                r /= 0.5
+            cmd += ["-filter:a", f"atempo={r:.4f}"]
+        cmd += ["-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "192k", str(destination)]
+        # Simplify repeated -filter:a flags into a single comma chain
+        if cmd.count("-filter:a") > 1:
+            clean = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw)]
+            filters = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-filter:a"]
+            clean += ["-filter:a", ",".join(filters), "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "192k", str(destination)]
+            cmd = clean
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if res.returncode != 0 or not destination.exists() or destination.stat().st_size < 1024:
+            raise TTSError(f"VoxCPM 音频转码失败：{res.stderr[-240:]}")
+    finally:
+        raw.unlink(missing_ok=True)
+
+
 def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS_RATE,
                timeout: int = 90, extra_words: dict[str, str] | None = None,
                engine: str = "edge", options: dict | None = None
@@ -158,8 +261,10 @@ def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS
     spoken = reading.spoken
     cache_dir.mkdir(parents=True, exist_ok=True)
     engine = (engine or "edge").lower()
-    if engine not in ("edge", "fish"):
-        raise TTSError(f"Unsupported engine: {engine}; explicitly select edge for this build")
+    if engine == "gpt_sovits":
+        engine = "voxcpm"
+    if engine not in ("edge", "fish", "voxcpm"):
+        raise TTSError(f"Unsupported engine: {engine}; select voxcpm or edge")
     marks = [(span.written_len, span.spoken_len) for span in reading.spans]
     extra = json.dumps(marks, ensure_ascii=False) if marks else ""
     target = cache_dir / f"{cache_key(spoken, voice, rate, engine, extra)}.mp3"
@@ -174,11 +279,15 @@ def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS
         temp = target.parent / f"{target.stem}.part{os.getpid()}{threading.get_ident()}.mp3"
         last: Exception | None = None
         try:
-            for attempt in range(3):
+            strict_clone = engine == "voxcpm" and (options or {}).get("strict_engine", True)
+            attempts = 3 if strict_clone else 2
+            for attempt in range(attempts):
                 try:
                     temp.unlink(missing_ok=True)
                     if engine == "fish":
                         _synth_fish(spoken, voice, temp, rate, options or {})
+                    elif engine == "voxcpm":
+                        _synth_voxcpm(spoken, voice, temp, rate, options or {})
                     else:
                         _synth_edge(spoken, voice, temp, rate)
                     if temp.exists() and temp.stat().st_size >= 1024:
@@ -186,15 +295,21 @@ def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS
                     last = TTSError("TTS produced an empty audio file")
                 except TTSError as error:
                     last = error
-                    if "需要" in str(error):
-                        raise                      # a configuration problem
+                    if strict_clone and "需要" in str(error):
+                        raise
                 except Exception as error:
                     last = error
-                if attempt < 2:
+                if attempt < attempts - 1:
                     import time as _time
-                    _time.sleep(0.8 * (attempt + 1))
-            else:
-                raise last if isinstance(last, TTSError) else TTSError(f"TTS failed: {last}")
+                    _time.sleep(1.5 * (attempt + 1))
+            if not temp.exists() or temp.stat().st_size < 1024:
+                if engine == "voxcpm" and not (options or {}).get("strict_engine", True):
+                    # Explicit fallback mode: never silently pretend, log and fall back to edge.
+                    print(f"[tts] VoxCPM failed for one line, falling back to edge: {last}", flush=True)
+                    temp.unlink(missing_ok=True)
+                    _synth_edge(spoken, voice, temp, rate)
+                else:
+                    raise last if isinstance(last, Exception) else TTSError("TTS produced an empty audio file")
             if not temp.exists() or temp.stat().st_size < 1024:
                 raise TTSError("TTS produced an empty audio file")
             duration = probe_duration(temp)
