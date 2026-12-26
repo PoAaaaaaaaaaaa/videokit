@@ -5,35 +5,44 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Restore model and voxcpm-server from Release
+      - name: Build static voxcpm-server and publish to Release
+        timeout-minutes: 8
         run: |
           set -e
-          mkdir -p /tmp/voxbin models/voxcpm
-          BASE=https://github.com/${{ github.repository }}/releases/download/voxcpm-runtime-v1
-          curl -fL --retry 3 -o models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf $BASE/voxcpm1.5-q8_0-audiovae-f16.gguf
-          curl -fL --retry 5 --retry-all-errors -o /tmp/voxbin/voxcpm-server $BASE/voxcpm-server
-          chmod +x /tmp/voxbin/voxcpm-server
-          ldd /tmp/voxbin/voxcpm-server
-      - name: Benchmark 2 persistent servers x 2 threads timesteps=6
+          cd /tmp
+          curl -fL --retry 5 --retry-all-errors -o vox.tar.gz https://codeload.github.com/bluryar/VoxCPM.cpp/tar.gz/refs/heads/main
+          tar -xzf vox.tar.gz && mv VoxCPM.cpp-main vox
+          mkdir -p vox/third_party/json/include/nlohmann
+          curl -fL --retry 5 --retry-all-errors -o vox/third_party/json/include/nlohmann/json.hpp https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp || curl -fL -o vox/third_party/json/include/nlohmann/json.hpp https://cdn.jsdelivr.net/gh/nlohmann/json@v3.11.3/single_include/nlohmann/json.hpp
+          cmake -S vox -B vox/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF
+          cmake --build vox/build --target voxcpm-server -j $(nproc)
+          ldd vox/build/examples/voxcpm-server
+          cp vox/build/examples/voxcpm-server /tmp/voxcpm-server && chmod +x /tmp/voxcpm-server
+          gh release upload voxcpm-runtime-v1 /tmp/voxcpm-server --clobber --repo ${{ github.repository }}
+
+      - name: Verify static binary standalone and benchmark 2x2 at 8 steps
         timeout-minutes: 10
         run: |
           set -e
-          MODEL=$PWD/models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf
+          mkdir -p /tmp/iso && cp /tmp/voxcpm-server /tmp/iso/voxcpm-server
+          cd /tmp/iso
+          ./voxcpm-server --help | head -3
+          MODEL=/tmp/model.gguf
+          curl -fL --retry 5 --retry-all-errors -o $MODEL https://github.com/${{ github.repository }}/releases/download/voxcpm-runtime-v1/voxcpm1.5-q8_0-audiovae-f16.gguf
           curl -sSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav -o /tmp/ref.wav
           for p in 18081 18082; do
             mkdir -p /tmp/voices_$p
-            /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices_$p --port $p --threads 2 --inference-timesteps 6 --host 127.0.0.1 --disable-auth > /tmp/s_$p.log 2>&1 &
+            /tmp/iso/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices_$p --port $p --threads 2 --inference-timesteps 8 --host 127.0.0.1 --disable-auth > /tmp/s_$p.log 2>&1 &
           done
-          trap "pkill -f voxcpm-server || true; tail -20 /tmp/s_18081.log" EXIT
+          trap "pkill -f voxcpm-server || true" EXIT
           python3 - <<'PY2'
-          import urllib.request,json,time,os,concurrent.futures as cf,wave
+          import urllib.request,json,time,wave,concurrent.futures as cf
           ports=[18081,18082]
           for p in ports:
-              for _ in range(90):
-                  try:
-                      urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz',timeout=2); break
+              for _ in range(60):
+                  try: urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz',timeout=2); break
                   except Exception: time.sleep(1)
           ref=open('/tmp/ref.wav','rb').read()
           def register(p):
@@ -43,9 +52,7 @@ jobs:
                   body+=f'--{b}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode()
               body+=f'--{b}\r\nContent-Disposition: form-data; name="audio"; filename="ref.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()+ref+b'\r\n'+f'--{b}--\r\n'.encode()
               req=urllib.request.Request(f'http://127.0.0.1:{p}/v1/voices',data=body,headers={'Content-Type':f'multipart/form-data; boundary={b}'})
-              t=time.time()
-              r=urllib.request.urlopen(req,timeout=120)
-              return (p,r.status,round(time.time()-t,2))
+              return urllib.request.urlopen(req,timeout=120).status
           print('registered',register(18081),register(18082),flush=True)
           lines=['接上以后有三条独立通道：视频、音频、控制；任意一路可关，但不能全关。']*6
           def synth(item):
@@ -55,17 +62,13 @@ jobs:
               req=urllib.request.Request(f'http://127.0.0.1:{p}/v1/audio/speech',data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
               t=time.time()
               body=urllib.request.urlopen(req,timeout=300).read()
-              fn=f'/tmp/srv2_{i}.wav'
+              fn=f'/tmp/static_srv_{i}.wav'
               open(fn,'wb').write(body)
-              dur=0
-              try:
-                  with wave.open(fn) as w: dur=round(w.getnframes()/w.getframerate(),2)
-              except Exception as e: dur=str(e)
+              with wave.open(fn) as w: dur=round(w.getnframes()/w.getframerate(),2)
               return i,round(time.time()-t,2),dur,len(body)
           t0=time.time()
           with cf.ThreadPoolExecutor(max_workers=2) as ex:
               for res in ex.map(synth,list(enumerate(lines))):
                   print('srv result',res,'elapsed',round(time.time()-t0,1),flush=True)
-          print('total 6 lines on 2 servers steps6 secs:',round(time.time()-t0,1),flush=True)
+          print('total 6 lines static 2x2 step8 secs:',round(time.time()-t0,1),flush=True)
           PY2
-          free -m
