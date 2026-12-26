@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 from .schemas import MIN_DURATION, Timeline, VerifyReport
 
@@ -58,6 +58,42 @@ def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 
         if target.exists():
             picked.append(target)
     return picked
+
+
+def photo_problems(path: Path, timeline: Timeline, work_dir: Path) -> list[str]:
+    """Fails when a photo scene shipped a frame that is not actually a photograph.
+
+    A missing or unreadable image silently falls back to a typographic frame, which
+    is the right render but the wrong cut: the writer asked for a photograph and the
+    viewer got type. Sampling the rendered file is the only check that sees what
+    shipped, so it reads the real output rather than the intent.
+    """
+    problems: list[str] = []
+    photo_scenes = [scene for scene in timeline.scenes if scene.photo]
+    if not photo_scenes:
+        return problems
+    probes = photo_scenes[:2] if len(photo_scenes) > 1 else photo_scenes[:1]
+    for scene in probes:
+        moment = round((scene.start + scene.end) / 2, 2)
+        target = work_dir / f"photo_probe_{scene.id}.png"
+        subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{moment:.2f}",
+             "-i", str(path), "-frames:v", "1", str(target)],
+            capture_output=True, text=True, timeout=120,
+        )
+        if not target.exists():
+            problems.append(f"{scene.id}: 无法抽取照片帧")
+            continue
+        with Image.open(target) as raw:
+            image = raw.convert("L")
+            width, height = image.size
+            # Only the picture window matters: the caption slug and the masthead are
+            # flat by design, and measuring them would hide a missing photo.
+            box = (0, int(height * 0.10), width, int(height * 0.62))
+            stat = ImageStat.Stat(image.crop(box))
+            if stat.stddev[0] < 6.0:
+                problems.append(f"{scene.id}: 照片画面几乎纯色，图片可能未载入")
+    return problems
 
 
 def check(path: Path, timeline: Timeline, work_dir: Path, frames_dir: Path | None = None) -> VerifyReport:

@@ -1,41 +1,54 @@
-"""TTS adapter with per-utterance caching. Measures real audio length afterwards.
+"""TTS with a spoken form: the voice reads exactly what the caption displays.
 
-Two engines, selected by `VIDEOKIT_TTS_ENGINE`:
+Two things used to disagree, and both are fixed here.
 
-  voxcpm  Local VoxCPM 1.5 Q8_0 through the bundled ggml binary. This is the engine the
-          user approved by ear: measured against their reference clip it lands at 2198 Hz
-          spectral centroid versus 2122 Hz for the source, where the previous ZipVoice
-          path sat at 2457 Hz — that brightness is the "electric" timbre they rejected.
-          It needs a 1 GB model and a musl-linked binary, so it only exists on the device.
+* **Text.** The synthesiser was handed the written narration, so `AMD` came out as
+  an unintelligible syllable and `重庆` was read with the wrong tone. The spoken
+  form comes from `pronounce.py`, which spells names out and pins polyphonic
+  characters, while the caption keeps the author's exact text.
+* **Cache identity.** The cache key covers the engine, the voice, the rate and the
+  spoken text, so changing a pronunciation rule produces new audio instead of
+  silently reusing a clip recorded with the old reading.
 
-  edge    edge-tts. Still the cloud path: the Actions runner has no VoxCPM model, and
-          pulling 1 GB per build to synthesise 40-character lines would cost more than the
-          whole video render. Falls back here whenever VoxCPM is not installed.
+Two engines are supported behind one signature:
 
-The engine is logged on every first synthesis, because silently producing a different
-voice than the one the user chose is the failure mode that matters here.
+* `edge` — free, keyless, per-utterance caching. The default.
+* `fish` — Fish Audio's hosted Fish Speech models, which take a reference clip for
+  the timbre. Same call from CI and from a phone; no local weights, no GPU.
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
-import shlex
 import subprocess
+import threading
 from pathlib import Path
 
 from ..config import DEFAULT_TTS_RATE
+from ..pronounce import Pronunciation, pronounce
 
-# Installed by the device build; overridable so tests and CI can point elsewhere.
-VOXCPM_DIR = Path(
-    os.environ.get("VIDEOKIT_VOXCPM_DIR")
-    or "/data/user/0/app.operit/files/voicekit/voxcpm"
-)
-VOXCPM_TIMEOUT = int(os.environ.get("VIDEOKIT_VOXCPM_TIMEOUT", "900"))
+FISH_ENDPOINT = "https://api.fish.audio/v1/tts"
 
 
 class TTSError(RuntimeError):
     pass
+
+
+# Per-target locks: a scene repeated verbatim is a real case (a callback line appears
+# twice), and two threads must not synthesise it at the same time.
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for(key: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _LOCKS[key] = lock
+        return lock
 
 
 def rate_percent(rate: float) -> str:
@@ -43,16 +56,22 @@ def rate_percent(rate: float) -> str:
     return f"{round((rate - 1.0) * 100):+d}%"
 
 
-def cache_key(text: str, voice: str, rate: float = DEFAULT_TTS_RATE) -> str:
-    """Rate is part of the key: audio synthesised at another speed must not be reused."""
-    digest = hashlib.sha256(f"{voice}\u0000{rate:.2f}\u0000{text}".encode()).hexdigest()
+def cache_key(text: str, voice: str, rate: float = DEFAULT_TTS_RATE,
+              engine: str = "edge", extra: str = "") -> str:
+    """Identity of one audio clip: any input that changes the sound changes the key."""
+    digest = hashlib.sha256(
+        f"{engine}\u0000{voice}\u0000{rate:.3f}\u0000{extra}\u0000{text}".encode()
+    ).hexdigest()
     return digest[:24]
 
 
 def probe_duration(path: Path) -> float:
     """Reads the real decoded duration instead of estimating from character counts."""
+    # `-f mp3` matters: the synthesiser writes to a `.part.mp3` file while it works,
+    # and ffprobe cannot guess the container from that name, so without an explicit
+    # format a perfectly good clip reads as unreadable.
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+        ["ffprobe", "-v", "error", "-f", "mp3", "-show_entries", "format=duration",
          "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True, text=True, timeout=60,
     )
@@ -62,131 +81,7 @@ def probe_duration(path: Path) -> float:
         raise TTSError(f"ffprobe could not read duration for {path}") from exc
 
 
-# --------------------------------------------------------------------------- VoxCPM
-
-
-def voxcpm_available() -> bool:
-    """True only when the binary AND the weights are both present.
-
-    Checking one without the other would report the engine as usable and then fail after
-    the model load, which is minutes of wasted work per utterance.
-
-    `VIDEOKIT_VOXCPM_ENABLED=0` forces this off. A runner mounts a shared filesystem, so
-    path probing alone can find a model that the build must not actually use; the switch
-    makes that a decision instead of an accident.
-    """
-    if (os.environ.get("VIDEOKIT_VOXCPM_ENABLED") or "1").strip() == "0":
-        return False
-    binary = VOXCPM_DIR / "build" / "voxcpm_tts"
-    model = VOXCPM_DIR / "voxcpm1.5-q8_0-audiovae-f16.gguf"
-    return binary.is_file() and model.is_file()
-
-
-def _voxcpm_reference() -> tuple[Path, str]:
-    """Locates the reference clip and its transcript.
-
-    VoxCPM conditions on both, so a missing transcript is fatal rather than optional:
-    without it the model produces a generic voice and the clone silently stops matching
-    the user's recording.
-    """
-    clip = Path(os.environ.get("VIDEOKIT_VOXCPM_REF") or VOXCPM_DIR / "ref.wav")
-    if not clip.is_file():
-        raise TTSError(f"VoxCPM reference clip missing: {clip}")
-    text = os.environ.get("VIDEOKIT_VOXCPM_REF_TEXT", "").strip()
-    if not text:
-        sidecar = clip.with_suffix(".txt")
-        if sidecar.is_file():
-            text = sidecar.read_text(encoding="utf-8").strip()
-    if not text:
-        raise TTSError(
-            f"VoxCPM needs the reference transcript; write it to {clip.with_suffix('.txt')} "
-            "or set VIDEOKIT_VOXCPM_REF_TEXT"
-        )
-    return clip, text
-
-
-def _synth_voxcpm(text: str, rate: float, destination: Path) -> None:
-    """Runs the local binary, then trims speed with ffmpeg if a rate was requested.
-
-    VoxCPM has no speed control of its own. Resampling the finished file keeps the timbre
-    (it is a resample, not a re-synthesis), and the alternative — re-running inference —
-    costs ~100 s per attempt for the same result.
-    """
-    clip, ref_text = _voxcpm_reference()
-    binary = VOXCPM_DIR / "build" / "voxcpm_tts"
-    model = VOXCPM_DIR / "voxcpm1.5-q8_0-audiovae-f16.gguf"
-    raw = destination.with_name(destination.stem + ".raw.wav")
-
-    env = dict(os.environ)
-    # The binary links musl and finds its ggml siblings through this path; without it the
-    # loader reports the ggml libraries as missing rather than as an env problem.
-    env["LD_LIBRARY_PATH"] = str(VOXCPM_DIR / "build") + (
-        ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else ""
-    )
-    # Seed is fixed so a rebuild of the same script yields the same take. Unfixed, the
-    # upstream default seeds from random_device and the same line drifts between runs.
-    cmd = [
-        str(binary),
-        "--model-path", str(model),
-        "--prompt-audio", str(clip),
-        "--prompt-text", ref_text,
-        "--text", text,
-        "--output", str(raw),
-        "--backend", "cpu",
-        "--threads", os.environ.get("VIDEOKIT_VOXCPM_THREADS", "6"),
-        "--inference-timesteps", os.environ.get("VIDEOKIT_VOXCPM_STEPS", "10"),
-        "--cfg-value", os.environ.get("VIDEOKIT_VOXCPM_CFG", "2.0"),
-        "--seed", os.environ.get("VIDEOKIT_VOXCPM_SEED", "1234"),
-    ]
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=VOXCPM_TIMEOUT, env=env,
-    )
-    if result.returncode != 0 or not raw.is_file() or raw.stat().st_size < 1024:
-        tail = (result.stderr or result.stdout or "").strip().splitlines()[-6:]
-        raw.unlink(missing_ok=True)
-        raise TTSError("VoxCPM failed: " + " | ".join(tail))
-
-    try:
-        if abs(rate - 1.0) < 0.01:
-            if destination.suffix.lower() != ".wav":
-                # Caller asked for MP3 but inference produced WAV; convert so the file
-                # extension always matches the bytes inside it.
-                subprocess.run(
-                    ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw),
-                     "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "192k",
-                     str(destination)],
-                    capture_output=True, text=True, timeout=300, check=True,
-                )
-                raw.unlink(missing_ok=True)
-            else:
-                raw.replace(destination)
-        else:
-            # atempo is a time-stretch that preserves pitch, which is what "faster
-            # narration" means; plain resampling would raise the pitch instead.
-            subprocess.run(
-                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw),
-                 "-filter:a", f"atempo={rate:.3f}", "-ar", "44100",
-                 "-codec:a", "libmp3lame", "-b:a", "192k", str(destination)],
-                capture_output=True, text=True, timeout=300, check=True,
-            )
-            raw.unlink(missing_ok=True)
-    except subprocess.CalledProcessError as exc:
-        raw.unlink(missing_ok=True)
-        raise TTSError(f"VoxCPM post-processing failed: {exc.stderr[-300:]}") from exc
-
-    # The caller decides the container; make the suffix describe what is actually there.
-    actual = destination.suffix.lower()
-    header = destination.read_bytes()[:12]
-    if header[8:12] == b"WAVE" and actual != ".wav":
-        raise TTSError(f"container mismatch: WAV bytes written to {destination.name}")
-    if header[:3] == b"ID3" and actual != ".mp3":
-        raise TTSError(f"container mismatch: MP3 bytes written to {destination.name}")
-
-
-# ----------------------------------------------------------------------------- edge
-
-
-def _synth(text: str, voice: str, destination: Path, rate: float) -> None:
+def _synth_edge(text: str, voice: str, destination: Path, rate: float) -> None:
     import edge_tts
 
     async def run() -> None:
@@ -196,56 +91,124 @@ def _synth(text: str, voice: str, destination: Path, rate: float) -> None:
     asyncio.run(run())
 
 
-# ------------------------------------------------------------------------- dispatch
+def _synth_fish(text: str, voice: str, destination: Path, rate: float,
+                options: dict) -> None:
+    """Speaks through Fish Audio's hosted Fish Speech models with a chosen timbre.
 
-
-def active_engine() -> str:
-    """Resolves the requested engine, degrading to edge when VoxCPM is not installed.
-
-    Returning the *resolved* engine (not the requested one) lets the caller log what
-    actually produced the audio instead of what was hoped for.
+    A reference clip selects the voice; without one the account default is used.
+    The text is the same spoken form the caption was derived from, so the audio and
+    the burned-in line cannot say different things.
     """
-    requested = (os.environ.get("VIDEOKIT_TTS_ENGINE") or "").strip().lower()
-    if requested in ("voxcpm", "gpt_sovits", "local"):
-        return "voxcpm" if voxcpm_available() else "edge"
-    # Unset is ambiguous: on the phone the installed clone is the intended voice, while a
-    # runner has nothing to clone with. Resolving on availability keeps both honest and
-    # avoids the silent case where a user installs the model and still hears edge.
-    if not requested:
-        return "voxcpm" if voxcpm_available() else "edge"
-    return "edge"
+    import urllib.error
+    import urllib.request
+
+    api_key = str(options.get("api_key") or "")
+    if not api_key:
+        raise TTSError("Fish Speech 需要 FISH_API_KEY；请填入密钥或把引擎切回 edge")
+    payload: dict = {
+        "text": text,
+        "format": "mp3",
+        "mp3_bitrate": 192,
+        "chunk_length": 200,
+        "normalize": True,
+        "references": [],
+    }
+    reference = options.get("reference") or voice
+    if reference and reference not in ("", "default"):
+        payload["reference_id"] = reference
+    if options.get("model"):
+        payload["model"] = options["model"]
+    if rate and abs(float(rate) - 1.0) > 0.01:
+        # Fish Speech's own pacing control; 1.0 is neutral.
+        payload["prosody"] = {"speed": round(float(rate), 3)}
+    request = urllib.request.Request(
+        str(options.get("endpoint") or FISH_ENDPOINT).rstrip("/"),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Authorization": f"Bearer {api_key}",
+                 "Content-Type": "application/json",
+                 "Accept": "audio/mpeg"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=240) as response:
+            body = response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:200]
+        raise TTSError(f"Fish Speech HTTP {error.code}：{detail}") from error
+    except Exception as error:
+        raise TTSError(f"Fish Speech 不可达：{error}") from error
+    if len(body) < 1024:
+        raise TTSError("Fish Speech 返回了空音频")
+    destination.write_bytes(body)
 
 
 def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS_RATE,
-               timeout: int = 90) -> tuple[Path, float, bool]:
-    """Returns (audio path, duration, cache hit) for one utterance at `rate`."""
-    engine = active_engine()
-    # The engine belongs in the key: switching engines must not replay the old voice out
-    # of the cache, which would look exactly like the setting being ignored.
-    # VoxCPM writes a 24 kHz WAV; the pipeline keeps audio as MP3 elsewhere, and mixing
-    # containers breaks downstream probes, so normalise here.
-    suffix = ".wav" if engine == "voxcpm" and abs(rate - 1.0) < 0.01 else ".mp3"
-    key = cache_key(text, f"{engine}:{voice}", rate)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f"{key}{suffix}"
-    if target.exists() and target.stat().st_size > 1024:
-        return target, probe_duration(target), True
+               timeout: int = 90, extra_words: dict[str, str] | None = None,
+               engine: str = "edge", options: dict | None = None
+               ) -> tuple[Path, float, bool, Pronunciation]:
+    """Returns (audio path, duration, cache hit, pronunciation record) for one line.
 
-    temp = target.with_name(target.stem + ".part" + target.suffix)
-    try:
-        if engine == "voxcpm":
-            _synth_voxcpm(text, rate, temp)
-        else:
-            _synth(text, voice, temp, rate)
-    except TTSError:
-        temp.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        temp.unlink(missing_ok=True)
-        raise TTSError(f"TTS failed: {exc}") from exc
-    if not temp.exists() or temp.stat().st_size < 1024:
-        temp.unlink(missing_ok=True)
-        raise TTSError("TTS produced an empty audio file")
-    duration = probe_duration(temp)
-    temp.replace(target)
-    return target, duration, False
+    The synthesis and the rename happen under a per-target lock. Without it, two
+    scenes with the same sentence — a callback line, or a retry overlapping the first
+    attempt — write the same temporary file, and whichever returns first probes a
+    path the other has just renamed away, which surfaces as a bogus "unreadable
+    audio" failure after twenty seconds of work.
+    """
+    reading = pronounce(text, extra_words)
+    spoken = reading.spoken
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    engine = (engine or "edge").lower()
+    marks = [(span.written_len, span.spoken_len) for span in reading.spans]
+    extra = json.dumps(marks, ensure_ascii=False) if marks else ""
+    target = cache_dir / f"{cache_key(spoken, voice, rate, engine, extra)}.mp3"
+
+    with _lock_for(str(target)):
+        if target.exists() and target.stat().st_size > 1024:
+            return target, probe_duration(target), True, reading
+        # The temporary name carries the process and thread so a crashed attempt
+        # cannot collide with a live one.
+        # Built by string, not with_suffix: that helper would treat `.mp3` as the
+        # suffix to replace and produce a file ffmpeg cannot identify.
+        temp = target.parent / f"{target.stem}.part{os.getpid()}{threading.get_ident()}.mp3"
+        last: Exception | None = None
+        try:
+            for attempt in range(3):
+                try:
+                    temp.unlink(missing_ok=True)
+                    if engine == "fish":
+                        _synth_fish(spoken, voice, temp, rate, options or {})
+                    else:
+                        _synth_edge(spoken, voice, temp, rate)
+                    if temp.exists() and temp.stat().st_size >= 1024:
+                        break
+                    last = TTSError("TTS produced an empty audio file")
+                except TTSError as error:
+                    last = error
+                    if "需要" in str(error):
+                        raise                      # a configuration problem
+                except Exception as error:
+                    last = error
+                if attempt < 2:
+                    import time as _time
+                    _time.sleep(0.8 * (attempt + 1))
+            else:
+                raise last if isinstance(last, TTSError) else TTSError(f"TTS failed: {last}")
+            if not temp.exists() or temp.stat().st_size < 1024:
+                raise TTSError("TTS produced an empty audio file")
+            duration = probe_duration(temp)
+            temp.replace(target)
+            return target, duration, False, reading
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def spoken_preview(text: str, extra_words: dict[str, str] | None = None) -> dict:
+    """What the voice will actually say, for the settings screen and logs."""
+    reading = pronounce(text, extra_words)
+    rows = []
+    for span in reading.spans:
+        rows.append({
+            "written": reading.written[span.written_at:span.written_at + span.written_len],
+            "spoken": reading.spoken[span.spoken_at:span.spoken_at + span.spoken_len],
+        })
+    return {"written": reading.written, "spoken": reading.spoken, "changes": rows}

@@ -19,7 +19,7 @@ from .providers import tts as tts_provider
 from .render import encode
 from .schemas import MIN_DURATION, Brief, JobResult, Timeline, geometry
 
-MAX_TTS_WORKERS = 4
+MAX_TTS_WORKERS = 3
 # A short end card may bridge the last few seconds, but never the whole runtime.
 MAX_END_CARD = 9.0
 # Trailing stillness allowed inside one scene, on top of the 0.35s built-in hold.
@@ -37,21 +37,63 @@ def _voice_audio(board, settings: Settings, work_dir: Path) -> dict[str, tuple[s
     audio_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, tuple[str, float]] = {}
 
+    readings: dict[str, dict] = {}
+
     def job(scene):
-        path, duration, _hit = tts_provider.synthesize(scene.voiceover, settings.tts_voice, cache,
-                                                       settings.tts_rate)
-        return scene.id, path, duration
+        # The synthesiser is given the spoken form, never the written one, so a
+        # name is read the way the caption spells it and a polyphone is pinned.
+        path, duration, _hit, reading = tts_provider.synthesize(
+            scene.voiceover, settings.tts_voice, cache, settings.tts_rate,
+            extra_words=settings.pronunciations,
+            engine=settings.tts_engine,
+            options={"api_key": settings.fish_api_key, "model": settings.fish_model,
+                     "reference": settings.fish_reference},
+        )
+        return scene.id, path, duration, reading
 
     with ThreadPoolExecutor(max_workers=MAX_TTS_WORKERS) as pool:
-        for scene_id, path, duration in pool.map(job, board.scenes):
+        for scene_id, path, duration, reading in pool.map(job, board.scenes):
             copied = audio_dir / f"{scene_id}.mp3"
             shutil.copyfile(path, copied)
             results[scene_id] = (str(copied.relative_to(work_dir)), duration)
+            if reading.spoken != reading.written:
+                readings[scene_id] = {
+                    "spoken": reading.spoken,
+                    "changes": [
+                        {"written": reading.written[s.written_at:s.written_at + s.written_len],
+                         "spoken": reading.spoken[s.spoken_at:s.spoken_at + s.spoken_len]}
+                        for s in reading.spans
+                    ],
+                }
+    if readings:
+        (work_dir / "pronunciation.json").write_text(
+            json.dumps(readings, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     return results
 
 
 def _variants(base: Timeline, brief: Brief) -> list[tuple[str, Timeline]]:
     return [(aspect, base.variant(aspect, brief.preview)) for aspect in brief.aspects]
+
+
+def _cover_hero(board, work_dir: Path) -> Path | None:
+    """The photo scene that best represents the cut, if the board has one.
+
+    Large photos of concrete subjects make the strongest thumbnails; a hook or a
+    closing card is never chosen, because the cover should show the subject rather
+    than the argument about it.
+    """
+    for scene in board.scenes:
+        visual = scene.visual
+        if visual.kind != "photo" or not visual.file:
+            continue
+        candidate = work_dir / visual.file
+        if not candidate.is_file():
+            alt = work_dir / Path(visual.file).name
+            candidate = alt if alt.is_file() else candidate
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _close_to_minimum(plan: Timeline, board,
@@ -68,19 +110,22 @@ def _close_to_minimum(plan: Timeline, board,
         worst = max(scene.end - scene.start - audio[scene.id][1] for scene in plan.scenes)
         if worst > MAX_DEAD_AIR + 0.05:
             notes.append(f"dead air {worst:.1f}s in one scene (cap {MAX_DEAD_AIR:.1f}s)")
-    if plan.duration >= MIN_DURATION:
+    # Leave a margin: the estimate used for the density check is a projection, and a
+    # cut that lands two seconds short of the floor is rejected after paying for the
+    # whole render. The end card bridges the gap up to its cap.
+    if plan.duration >= MIN_DURATION + 2.0:
         return plan, notes
     deficit = MIN_DURATION - plan.duration
     if not plan.scenes:
         return plan, notes
     del board
     # Last scene holds a card for the remaining seconds, up to the end-card cap.
-    card = min(MAX_END_CARD, deficit)
+    card = min(MAX_END_CARD, deficit + 2.0)
     last = plan.scenes[-1]
     last.captions = _shift_captions(last.captions, last.start, (last.end - last.start) + card)
     last.end = round(last.end + card, 2)
     plan.duration = round(plan.duration + card, 2)
-    remaining = round(MIN_DURATION - plan.duration, 2)
+    remaining = round(MIN_DURATION + 1.0 - plan.duration, 2)
     if remaining > 0.05:
         notes.append(f"narration covers {plan.duration:.0f}s of the {MIN_DURATION}s floor; "
                      f"{remaining:.0f}s short")
@@ -113,11 +158,21 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     prepared_board = None
     if brief.prepared:
         # Authored up front by the caller: search and writing already happened.
+        prepared_dir = Path(brief.prepared)
         try:
-            evidence, prepared_board = prepared_stage.load(Path(brief.prepared))
+            evidence, prepared_board = prepared_stage.load(prepared_dir)
         except prepared_stage.PreparedError as error:
             return JobResult(job_id=work_dir.name, status="needs_review", template=brief.template,
                              missing=[str(error)], error="prepared job is not usable")
+        # Scene photos live beside the authored job, but rendering happens in the
+        # output folder. Copy them across, or every photo scene would fall back to
+        # type with a "photo not found" the writer cannot see until review.
+        source_photos = prepared_dir / "photo" if prepared_dir.is_dir() else None
+        if source_photos is not None and source_photos.is_dir():
+            target_photos = work_dir / "photo"
+            if target_photos.exists():
+                shutil.rmtree(target_photos)
+            shutil.copytree(source_photos, target_photos)
         snapshot.write_text(evidence.model_dump_json(indent=2), encoding="utf-8")
         timings["evidence"] = 0.0
     elif brief.fixture:
@@ -173,6 +228,15 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
             error="the cut is shorter than 3 minutes",
         )
     source_line = board.sources_line or "来源：见 sources.md"
+    # Captions are a partition of the narration; refuse a cut where they are not.
+    caption_problems = timeline_stage.check_verbatim(base, board)
+    if caption_problems:
+        return JobResult(
+            job_id=work_dir.name, status="needs_review", template=brief.template,
+            duration=base.duration, timings=timings,
+            missing=caption_problems,
+            error="subtitle text does not match the narration",
+        )
     timeline_stage.write(base, work_dir)
     timings["timeline"] = round(time.time() - stage_start, 2)
     del origin
@@ -191,7 +255,27 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
         report = verify_stage.check(outputs[aspect], plan, work_dir, frames_dir)
         reports.append(report)
         problems.extend(f"{aspect}: {item}" for item in report.problems)
+        # A photo scene that rendered as type is a wrong cut, not a warning.
+        problems.extend(f"{aspect}: {item}" for item in verify_stage.photo_problems(outputs[aspect], plan, work_dir))
     timings["verify"] = round(time.time() - stage_start, 2)
+
+    # Covers are built from the board, so they can only promise what the video says.
+    # When the board has photos, the best one becomes a photographic cover: the
+    # subject the cut actually shows beats a poster of type.
+    cover_dir = work_dir / "covers"
+    try:
+        from .render import cover as cover_stage
+        hook = board.scenes[0].on_screen if board.scenes else board.title
+        takeaway = board.scenes[-1].on_screen if board.scenes else ""
+        hero = _cover_hero(board, work_dir)
+        for aspect in ("16x9", "3x4"):
+            cover_stage.make_covers(board.title, hook, takeaway, cover_dir,
+                                    kicker=f"知识速览 · {board.title[:14]}", aspect=aspect,
+                                    hero=hero)
+        timings["covers"] = 0.0
+    except Exception as error:     # a cover must never fail the video
+        timings["covers"] = -1.0
+        problems.append(f"cover: {error}")
 
     sources_path = sources_stage.write(board, evidence, brief.template, work_dir)
     timings["total"] = round(time.time() - started, 2)
@@ -238,6 +322,7 @@ def render_existing(work_dir: Path, preview: bool = False) -> JobResult:
         report = verify_stage.check(outputs[aspect], plan, work_dir, frames_dir)
         first_report = first_report or report
         problems.extend(f"{aspect}: {item}" for item in report.problems)
+        problems.extend(f"{aspect}: {item}" for item in verify_stage.photo_problems(outputs[aspect], plan, work_dir))
     result = JobResult(
         job_id=work_dir.name, topic=board.title, status="ok" if not problems else "needs_review",
         video=str(outputs[aspects[0]]) if not problems else None,

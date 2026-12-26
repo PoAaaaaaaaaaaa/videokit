@@ -13,7 +13,10 @@
       "ground": "paper",
       "use": "开场提问，把问题摆出来",
       "look": "眉题 + 超大标题 + 关键词胶囊",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "magazine",
@@ -21,7 +24,10 @@
       "ground": "paper",
       "use": "开场、小节标题",
       "look": "超大标题 + 朱红色块 + 目录式编号，留白多",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "card",
@@ -29,7 +35,10 @@
       "ground": "paper",
       "use": "定义、结论，一幕一个知识点",
       "look": "编号圆点 + 主句 + 关键词胶囊，卡片随内容收缩",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "immersive",
@@ -37,7 +46,10 @@
       "ground": "deep",
       "use": "有冲击力的结论",
       "look": "深色铺满 + 大标题 + 逐词出现的胶囊",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "split",
@@ -45,7 +57,10 @@
       "ground": "paper",
       "use": "前后对比、机制对照",
       "look": "深色面板放对比项，另一侧放主句与分条",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "kinetic",
@@ -53,7 +68,9 @@
       "ground": "deep",
       "use": "要记住的短句",
       "look": "只显示已经说到的词：当前词放大加粗，前面的退为灰字",
-      "reads": ["keywords"]
+      "reads": [
+        "keywords"
+      ]
     },
     {
       "name": "echo",
@@ -61,7 +78,10 @@
       "ground": "deep",
       "use": "一句核心断言，让它反复回响",
       "look": "标题实心落下，下面叠三行描边回声并逐行变暗",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "banner",
@@ -69,7 +89,10 @@
       "ground": "paper",
       "use": "快讯式事实、转折点",
       "look": "新闻条：竖向强调线 + 粗标题 + 下划线 + 时间码",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "chapter",
@@ -77,7 +100,10 @@
       "ground": "deep",
       "use": "换章节、换话题的过渡",
       "look": "纪录片片头卡：字距眉题 + 居中大标题 + 菱形分隔线 + 底部序号条",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "press",
@@ -85,7 +111,10 @@
       "ground": "paper",
       "use": "编号分条、要点清单",
       "look": "印刷跨页：超大标题 + 01./02. 编号段落 + 荧光笔高亮第一条",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "glow",
@@ -93,7 +122,10 @@
       "ground": "deep",
       "use": "关键词逐条点亮",
       "look": "点阵网格 + 发光标题 + 随旁白逐条出现的关键词栏",
-      "reads": ["on_screen", "keywords"]
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
     },
     {
       "name": "summary",
@@ -101,7 +133,90 @@
       "ground": "paper",
       "use": "只讲来源与结论，不加新事实",
       "look": "结论标题 + 来源面板（按站点去重）",
-      "reads": ["on_screen"]
+      "reads": [
+        "on_screen"
+      ]
+    },
+    {
+      "name": "stat",
+      "role": "内容幕",
+      "ground": "paper",
+      "use": "一个数字就是这句话的主语（35%、2 纳米、3 倍）",
+      "look": "超大数字 + 朱红单位 + 细分隔线 + 一句说明",
+      "reads": [
+        "on_screen",
+        "keywords"
+      ]
+    },
+    {
+      "name": "photo_full",
+      "role": "实拍幕",
+      "ground": "photo",
+      "use": "具体对象、人物、地点、设备；照片是这一幕的主体",
+      "look": "实拍铺满 + 下缘渐变 + 标题压在画面下缘 + 角落署名",
+      "reads": [
+        "on_screen",
+        "keywords",
+        "visual"
+      ]
+    },
+    {
+      "name": "photo_split",
+      "role": "实拍幕",
+      "ground": "photo+paper",
+      "use": "名词解释、参数细节：图在左，字在右",
+      "look": "左列实拍（朱红接缝条）+ 右列纸底标题、编号要点、照片署名",
+      "reads": [
+        "on_screen",
+        "keywords",
+        "visual"
+      ]
+    },
+    {
+      "name": "photo_plate",
+      "role": "实拍幕",
+      "ground": "paper",
+      "use": "证据、对比、回顾：照片装进版面里",
+      "look": "纸底 + 带页签的相片框 + 右侧大字标题 + 图下两行说明与署名",
+      "reads": [
+        "on_screen",
+        "keywords",
+        "visual"
+      ]
     }
-  ]
+  ],
+  "transitions": {
+    "field": "transition",
+    "values": [
+      "cut",
+      "dissolve",
+      "push_left",
+      "push_up"
+    ],
+    "note": "照片幕默认 dissolve；排版幕默认 cut；同一种转场不要连续超过三幕。"
+  },
+  "photo": {
+    "field": "visual",
+    "kind": "photo",
+    "keys": [
+      "file",
+      "focus",
+      "motion",
+      "label",
+      "source",
+      "credit",
+      "url",
+      "query"
+    ],
+    "motions": [
+      "zoom_in",
+      "zoom_out",
+      "pan_left",
+      "pan_right",
+      "pan_up",
+      "pan_down",
+      "still"
+    ],
+    "rule": "photo_full/photo_split/photo_plate 必须带 visual.kind=photo；排版幕不得带照片。"
+  }
 }

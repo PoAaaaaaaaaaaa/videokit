@@ -21,8 +21,15 @@ def main(argv: list[str]) -> int:
     print(f"title: {board.title}")
     print(f"evidence: {len(evidence.items)}  scenes: {len(board.scenes)}")
     print(f"narration: {chars} chars, about {spoken:.1f}s")
+    photos = 0
     for scene in board.scenes:
-        print(f"  {scene.id} [{scene.layout}] {scene.on_screen} -> {', '.join(scene.evidence_ids) or 'none'}")
+        visual = scene.visual
+        photo = ""
+        if visual.kind == "photo" and visual.file:
+            photos += 1
+            photo = f" [photo {visual.file}]"
+        print(f"  {scene.id} [{scene.layout}] {scene.on_screen} -> {', '.join(scene.evidence_ids) or 'none'}{photo}")
+    print(f"photos: {photos}")
     return 0
 
 

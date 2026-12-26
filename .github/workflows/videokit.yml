@@ -28,9 +28,9 @@ on:
         required: true
         default: "0"
       aspects:
-        description: "画幅，逗号分隔：9x16,16x9"
+        description: "画幅：16x9（只产出横屏）"
         required: true
-        default: "9x16,16x9"
+        default: "16x9"
       template:
         description: "模板"
         required: true
@@ -79,6 +79,13 @@ jobs:
           VIDEOKIT_LLM_API_KEY: ${{ secrets.VIDEOKIT_LLM_API_KEY }}
           VIDEOKIT_LLM_MODEL: ${{ vars.VIDEOKIT_LLM_MODEL }}
           VIDEOKIT_VOICE: ${{ vars.VIDEOKIT_VOICE }}
+          # Narration engine: edge (free, keyless) or fish (Fish Speech, cloned timbre).
+          VIDEOKIT_TTS_ENGINE: ${{ vars.VIDEOKIT_TTS_ENGINE || 'edge' }}
+          VIDEOKIT_FISH_MODEL: ${{ vars.VIDEOKIT_FISH_MODEL || 's1' }}
+          VIDEOKIT_FISH_REFERENCE: ${{ vars.VIDEOKIT_FISH_REFERENCE }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          # Written->spoken pairs, so a name is read the way the caption spells it.
+          VIDEOKIT_PRONUNCIATIONS: ${{ vars.VIDEOKIT_PRONUNCIATIONS }}
           VIDEOKIT_FONTS: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
         run: |
           FLAGS=""
@@ -146,8 +153,11 @@ jobs:
           path: |
             outputs/**/*.mp4
             outputs/**/sources.md
+            outputs/**/photo/*
             outputs/**/timeline.json
             outputs/**/captions.srt
+            outputs/**/pronunciation.json
+            outputs/**/covers/*.png
             outputs/**/result.json
             outputs/**/storyboard.json
             result.json

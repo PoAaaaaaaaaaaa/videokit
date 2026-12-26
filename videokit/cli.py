@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     make_parser.add_argument("--template", default="explain-v1", choices=["explain-v1"])
     make_parser.add_argument("--duration", type=int, default=180, help="target seconds, minimum 180")
     make_parser.add_argument("--preview", action="store_true", help="half-size low-bitrate preview")
-    make_parser.add_argument("--aspects", default="9x16,16x9", help="comma list: 9x16, 16x9")
+    make_parser.add_argument("--aspects", default="16x9", help="comma list: 16x9 (only 16:9 is produced)")
     make_parser.add_argument("--out", default="./outputs")
     make_parser.add_argument("--fixture", default=None, help="reuse a saved evidence.json instead of searching")
     make_parser.add_argument("--job", default=None,

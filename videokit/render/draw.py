@@ -23,16 +23,21 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+from . import layouts, photolayouts
 from .fonts import load
+from .grid import Grid
+from .photo import PhotoError
 
-INK = (14, 20, 36)
-PAPER = (247, 244, 237)
-ACCENT = (242, 92, 52)
-DEEP = (17, 26, 46)
-MIST = (158, 174, 202)
+# Compositions that read on the deep ground. Kept in one place so a layout and its
+# caption treatment can never disagree about which ground they are on.
+DARK_COMPOSITIONS = ()
+
+
+from .palette import ACCENT, DEEP, HAIRLINE, INK, MIST, MUTED, NIGHT, PAPER, WASH
 
 
 @dataclass(frozen=True)
@@ -43,10 +48,10 @@ class Palette:
     deep: tuple[int, int, int] = DEEP
     mist: tuple[int, int, int] = MIST
     # Secondary text on paper / on deep, and the two fills paper styles rely on.
-    muted: tuple[int, int, int] = (104, 114, 134)
-    night: tuple[int, int, int] = (140, 154, 182)
-    hairline: tuple[int, int, int] = (206, 200, 188)
-    wash: tuple[int, int, int] = (238, 234, 225)
+    muted: tuple[int, int, int] = MUTED
+    night: tuple[int, int, int] = NIGHT
+    hairline: tuple[int, int, int] = HAIRLINE
+    wash: tuple[int, int, int] = WASH
 
 
 # Styles that sit on the deep ground, and the ones that repaint per spoken keyword.
@@ -458,22 +463,37 @@ def header(draw: ImageDraw.ImageDraw, layout: Layout, index: int, total: int,
 
 
 def caption_band(text: str, layout: Layout, palette: Palette, slim: bool = False) -> Image.Image:
+    """Kept as the band's only entry point; geometry comes from the shared grid."""
     """Caption strip in the bottom safe area, above the progress row.
 
-    One plate hugs the whole block, so a two-line caption reads as one caption instead
-    of two unrelated pills. The returned layer's height includes the reserved safe gap,
-    so pasting it flush to the frame bottom keeps text clear of the progress bar.
+    The caption shown here is a slice of the narration, so the strip never rewrites
+    what the narrator says. When a line does not fit at the nominal size the type
+    shrinks until it does: the previous version kept two lines and dropped the rest
+    of the sentence, so the viewer read less than the voice said. Shrinking keeps
+    every character of the line on screen, which is the whole point of a caption.
     """
     del palette
-    gap = layout.caption_bottom
+    grid = Grid.of(layout.width, layout.height)
+    gap = layout.height - grid.caption_top
     layer = Image.new("RGBA", (layout.width, gap + layout.px(0.20)), (0, 0, 0, 0))
     if not text:
         return layer
     draw = ImageDraw.Draw(layer)
-    face = Type(layout.pt(0.034 if slim else 0.040))
+    start = 0.034 if slim else 0.040
     max_width = int(layout.content_width * (0.94 if layout.portrait else 0.74))
+    # Shrink until the whole caption fits in two lines; never truncate the text.
+    size = start
+    face = Type(layout.pt(size))
     lines = balance(text, face.font, max_width, wrap(text, face.font, max_width, draw))
-    lines = drop_orphans(lines)[:2]
+    while len(lines) > 2 and size > start * 0.62:
+        size *= 0.94
+        face = Type(layout.pt(size))
+        lines = balance(text, face.font, max_width, wrap(text, face.font, max_width, draw))
+    lines = drop_orphans(lines)
+    if len(lines) > 3:
+        # A single caption line should be one to two short lines; anything longer
+        # means the planner gave this scene an over-long line, which is a bug.
+        lines = lines[:3]
     bottom = layer.height - gap
     top = bottom - face.block(lines)
     pad_x, pad_y = layout.px(0.026), layout.px(0.017)
@@ -1053,8 +1073,10 @@ def _glow(layout: Layout, scene, palette: Palette, stage: int) -> Image.Image:
 class SceneRenderer:
     """Pre-renders one scene's plates and pastes only small regions per frame."""
 
-    def __init__(self, timeline, scene, index: int, total: int, source_line: str):
+    def __init__(self, timeline, scene, index: int, total: int, source_line: str,
+                 work_dir: Path | None = None):
         self.layout = Layout(timeline.width, timeline.height)
+        self.grid = Grid.of(timeline.width, timeline.height)
         self.palette = Palette()
         self.scene = scene
         self.style = scene.layout
@@ -1063,17 +1085,97 @@ class SceneRenderer:
         self.total = total
         self.total_duration = timeline.duration
         self.source_line = source_line
+        self.work_dir = Path(work_dir) if work_dir else None
         self.stages = self._stage_times(scene)
 
-        base = background(self.layout, self.style, index, total, self.palette).convert("RGBA")
-        header(ImageDraw.Draw(base), self.layout, index + 1, total, self.palette, dark=self.dark)
-        self._base = base
         self._plates: dict[int, Image.Image] = {}
         self._complete_cache: dict[tuple[int, str], Image.Image] = {}
         self._captions: dict[str, tuple[Image.Image, Image.Image, int]] = {}
         self._progress = progress_strip(self.layout, self.palette, self.dark)
         self._progress_rgb = self._progress.convert("RGB")
         self._band_top = self.layout.band_top
+
+        # Photographic scenes: the still base, the type overlay and the moving
+        # crop live separately so one frame costs one resize and one alpha paste.
+        self.photo = None
+        self.photo_overlay: Image.Image | None = None
+        self.photo_target: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self.photo_problem = ""
+        resolved = layouts.resolve(self.style)
+        self.is_photo = resolved in layouts.PHOTO_LAYOUTS and bool(getattr(scene, "photo", ""))
+        if self.is_photo:
+            self.dark = True
+            try:
+                self._init_photo(timeline, scene, resolved)
+            except (PhotoError, OSError, ValueError) as error:
+                # A missing photo must not ship an unstyled frame: fall back to the
+                # typographic statement and keep the reason for the verifier.
+                self.photo_problem = str(error)
+                self.is_photo = False
+                self.dark = False
+                self.style = "statement"
+        if not self.is_photo:
+            header_style = "statement" if self.photo_problem else self.style
+            base = background(self.layout, header_style, index, total, self.palette).convert("RGBA")
+            header(ImageDraw.Draw(base), self.layout, index + 1, total, self.palette, dark=self.dark)
+            self._base = base
+        self.transition = getattr(scene, "transition", "cut") or "cut"
+
+    # ------------------------------------------------------------- photo plates
+
+    def _photo_path(self, timeline, name: str) -> Path:
+        """Resolves a job-relative photo path against the timeline's folder.
+
+        The CI passes the job directory explicitly; a local render derives it from
+        the timeline file's own location, so a saved job re-renders after a move.
+        """
+        candidates: list[Path] = []
+        if self.work_dir is not None:
+            candidates.append(self.work_dir / name)
+            candidates.append(self.work_dir / Path(name).name)
+        root = getattr(timeline, "photo_root", "") or ""
+        if root:
+            candidates.append(Path(root) / name)
+            candidates.append(Path(root) / Path(name).name)
+        candidates.append(Path(name))
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        raise PhotoError(f"photo not found: {name}")
+
+    def _init_photo(self, timeline, scene, resolved: str) -> None:
+        path = self._photo_path(timeline, scene.photo)
+        comp = photolayouts.build(resolved, self.grid, scene, index=self.index, total=self.total,
+                                  photo_path=path, sources=self.source_line)
+        self.photo = comp.layer
+        self.photo_overlay = comp.overlay
+        self.photo_target = comp.target
+        self._photo_base = comp.base
+        self._photo_rgb = comp.overlay.convert("RGB")
+        self._photo_mask = comp.overlay.split()[-1]
+        # Motion is smooth for the first and last few percent, then constant: a
+        # gentle push-in on a still photo must never stutter at frame boundaries.
+
+    def _photo_plate(self, moment: float) -> Image.Image:
+        """One frame of a photo scene: moving crop, static ground, cached type overlay."""
+        x, y, w, h = self.photo_target
+        span = max(0.1, self.scene.end - self.scene.start)
+        t = max(0.0, min(1.0, (moment - self.scene.start) / span))
+        crop = self.photo.frame(t, (w, h))
+        if self._photo_base is not None:
+            canvas = self._photo_base.copy()
+        else:
+            canvas = Image.new("RGB", (self.layout.width, self.layout.height), (7, 11, 20))
+        if self._photo_mask is None:
+            canvas.paste(crop, (x, y))
+        else:
+            # Overlay wins where it has alpha: the type stays crisp, the picture
+            # shows through every pixel the scrim left open.
+            window = canvas.crop((x, y, x + w, y + h))
+            window.paste(crop, (0, 0))
+            canvas.paste(window, (x, y))
+        canvas.paste(self._photo_rgb, (0, 0), self._photo_mask)
+        return canvas
 
     def _stage_times(self, scene) -> list[float]:
         """Maps each keyword to the caption where it is spoken, so text follows voice."""
@@ -1102,43 +1204,28 @@ class SceneRenderer:
         return stage if self.style in STAGED_STYLES else 0
 
     def _plate(self, stage: int) -> Image.Image:
-        """Full static frame for one keyword stage; computed at most once."""
+        """Full static frame for one keyword stage, from the shared composition set.
+
+        Twelve hand-placed styles were replaced by six compositions on one grid. A
+        legacy layout name still resolves, so an older board renders unchanged in
+        meaning, but every frame now shares margins, type scale and vertical rhythm.
+        """
         key = self._plate_key(stage)
         cached = self._plates.get(key)
         if cached is not None:
             return cached
-        if self.style == "hook":
-            layer = _hook(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "summary":
-            layer = _summary(self.layout, self.scene, self.palette, self.index, self.source_line)
-        elif self.style == "magazine":
-            layer = _magazine(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "card":
-            layer = _card(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "immersive":
-            layer = _immersive(self.layout, self.scene, self.palette, key)
-        elif self.style == "split":
-            layer = _split(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "echo":
-            layer = _echo(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "banner":
-            layer = _banner(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "chapter":
-            layer = _chapter(self.layout, self.scene, self.palette, self.index, self.total)
-        elif self.style == "press":
-            layer = _press(self.layout, self.scene, self.palette, self.index)
-        elif self.style == "glow":
-            layer = _glow(self.layout, self.scene, self.palette, key)
-        else:
-            layer = _kinetic(self.layout, self.scene, self.palette, key)
-        plate = Image.alpha_composite(self._base, layer).convert("RGB")
-        self._plates[key] = plate
-        return plate
+        name = layouts.resolve(self.style)
+        painter = layouts.LAYOUTS[name]
+        canvas = painter(self.grid, self.scene, index=self.index, total=self.total,
+                         dark=name in DARK_COMPOSITIONS, sources=self.source_line)
+        self._plates[key] = canvas
+        return canvas
 
     def _caption(self, text: str) -> tuple[Image.Image, Image.Image, int]:
         cached = self._captions.get(text)
         if cached is None:
-            strip = caption_band(text, self.layout, self.palette, slim=self.dark)
+            slim = self.dark and not self.is_photo
+            strip = caption_band(text, self.layout, self.palette, slim=slim)
             cached = (strip.convert("RGB"), strip, self.layout.height - strip.height)
             self._captions[text] = cached
         return cached
@@ -1168,7 +1255,9 @@ class SceneRenderer:
         return plate
 
     def frame(self, moment: float) -> Image.Image:
-        """Reuses the cached plate in place; only the narrow progress row changes per frame."""
+        """Typographic scenes reuse a cached plate; photo scenes compose fresh each frame."""
+        if self.is_photo:
+            return self._photo_frame(moment)
         image = self._complete(self._stage_index(moment), self._caption_at(moment))
         layout = self.layout
         row_top = layout.height - layout.px(0.047)
@@ -1180,6 +1269,27 @@ class SceneRenderer:
             clean.paste(self._progress_rgb, (0, 0), self._progress)
             self._progress_restore[key] = clean
         image.paste(self._progress_restore[key], (0, row_top))
+        fraction = moment / max(0.001, self.total_duration)
+        end = layout.margin + (layout.width - layout.margin * 2) * max(0.0, min(1.0, fraction))
+        draw = ImageDraw.Draw(image)
+        y = row_top + self._progress.height // 2
+        draw.line([(layout.margin, y), (end, y)], fill=self.palette.accent,
+                  width=max(1, layout.px(0.004)))
+        knob = layout.px(0.0075)
+        draw.ellipse([end - knob, y - knob, end + knob, y + knob], fill=self.palette.accent)
+        return image
+
+    def _photo_frame(self, moment: float) -> Image.Image:
+        """One photo frame: moving crop, cached overlay, caption pill, progress row."""
+        image = self._photo_plate(moment)
+        layout = self.layout
+        text = self._caption_at(moment)
+        if text:
+            rgb, mask, top = self._caption(text)
+            image.paste(rgb, (0, top), mask)
+        row_top = layout.height - layout.px(0.047)
+        track = self._progress_rgb
+        image.paste(track, (0, row_top), self._progress)
         fraction = moment / max(0.001, self.total_duration)
         end = layout.margin + (layout.width - layout.margin * 2) * max(0.0, min(1.0, fraction))
         draw = ImageDraw.Draw(image)

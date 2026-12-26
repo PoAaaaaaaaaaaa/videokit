@@ -10,12 +10,18 @@ import json
 from pathlib import Path
 
 from .config import DEFAULT_TTS_RATE
-from .schemas import (MAX_SCENES, MIN_DURATION, MIN_SCENES, Evidence, EvidenceItem, Scene,
-                      Storyboard, Visual)
+from . import terms
+from .schemas import (MAX_SCENES, MIN_DURATION, MIN_SCENES, PHOTO_MOTIONS, Evidence, EvidenceItem,
+                      Scene, Storyboard, Visual)
 
-STYLES = ("magazine", "card", "immersive", "split", "kinetic",
+# The typographic compositions, the photographic ones, and every legacy name so an
+# old board keeps working.
+STYLES = ("statement", "contrast", "list", "quote", "stat")
+PHOTO_LAYOUTS = ("photo_full", "photo_split", "photo_plate")
+LEGACY = ("magazine", "card", "immersive", "split", "kinetic",
           "echo", "banner", "chapter", "press", "glow")
-ALLOWED = set(STYLES) | {"hook", "summary"}
+ALLOWED = set(STYLES) | set(PHOTO_LAYOUTS) | set(LEGACY) | {"hook", "summary", "cover", "closing"}
+TRANSITIONS = ("cut", "dissolve", "push_left", "push_up")
 MIN_QUOTE = 10
 # Measured Mandarin pace at 1.0x; narration is synthesised at DEFAULT_TTS_RATE.
 CHARS_PER_SECOND = 4.6 * DEFAULT_TTS_RATE
@@ -62,7 +68,54 @@ def parse_evidence(raw: object) -> Evidence:
     return Evidence(items=items)
 
 
-def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
+def parse_visual(raw: object, index: int, base_dir: Path | None = None) -> Visual:
+    """Validates the visual block; a photo must name an existing, decodable file."""
+    if not isinstance(raw, dict):
+        return Visual(kind="builtin_diagram", key="card")
+    kind = str(raw.get("kind") or "builtin_diagram")
+    if kind not in ("builtin_diagram", "photo"):
+        raise PreparedError(f"scene #{index} has an unsupported visual kind '{kind}'")
+    labels = [str(label)[:10] for label in (raw.get("labels") or [])][:4]
+    if kind != "photo":
+        return Visual(kind="builtin_diagram", key=str(raw.get("key") or "card")[:24], labels=labels)
+    file = str(raw.get("file") or "").strip()
+    if not file:
+        raise PreparedError(f"scene #{index} is a photo scene but visual.file is empty")
+    if file.startswith("/") or ".." in Path(file).parts:
+        raise PreparedError(f"scene #{index} visual.file must be a path inside the job folder: {file}")
+    if base_dir is not None:
+        candidate = Path(base_dir) / file
+        if not candidate.is_file():
+            raise PreparedError(f"scene #{index} photo file is missing: {file}")
+        try:
+            from PIL import Image
+            with Image.open(candidate) as handle:
+                handle.verify()
+        except Exception as error:  # noqa: BLE001
+            raise PreparedError(f"scene #{index} photo file is unreadable: {file} ({error})") from error
+    focus_raw = raw.get("focus")
+    focus: list[float] | None = None
+    if isinstance(focus_raw, (list, tuple)) and len(focus_raw) == 2:
+        try:
+            fx, fy = float(focus_raw[0]), float(focus_raw[1])
+            focus = [min(1.0, max(0.0, fx)), min(1.0, max(0.0, fy))]
+        except (TypeError, ValueError):
+            focus = None
+    motion = str(raw.get("motion") or "zoom_in")
+    if motion not in PHOTO_MOTIONS:
+        motion = "zoom_in"
+    url = str(raw.get("url") or "").strip() or None
+    if url and not url.startswith("http"):
+        url = None
+    return Visual(kind="photo", key="photo", labels=labels,
+                  file=file[:200], url=(url[:400] if url else None),
+                  source=str(raw.get("source") or "")[:60] or None,
+                  credit=str(raw.get("credit") or "")[:120] or None,
+                  label=str(raw.get("label") or "")[:60] or None,
+                  focus=focus, motion=motion)
+
+
+def parse_scenes(raw: object, evidence: Evidence, base_dir: Path | None = None) -> Storyboard:
     """Validates layouts, ids and evidence bindings; unknown ids are a hard error here."""
     if not isinstance(raw, list):
         raise PreparedError("scenes must be a list")
@@ -79,7 +132,7 @@ def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
         if layout not in ALLOWED:
             raise PreparedError(
                 f"scene #{index} has an unsupported layout '{layout}'; "
-                f"use hook, {', '.join(STYLES)}, or summary"
+                f"use cover, {', '.join(STYLES)}, or closing"
             )
         voiceover = str(entry.get("voiceover") or "").strip()
         if len(voiceover) < 4:
@@ -88,28 +141,52 @@ def parse_scenes(raw: object, evidence: Evidence) -> Storyboard:
         unknown = [value for value in evidence_ids if value not in known]
         if unknown:
             raise PreparedError(f"scene #{index} cites unknown evidence: {', '.join(unknown)}")
-        if layout != "summary" and not evidence_ids:
+        # The end card states the takeaway and its sources; it introduces no new claim,
+        # so it is the one scene that does not need its own citation.
+        if layout not in ("summary", "closing") and not evidence_ids:
             raise PreparedError(f"scene #{index} ({layout}) must cite at least one evidence id")
-        visual_raw = entry.get("visual") if isinstance(entry.get("visual"), dict) else {}
-        labels = [str(label)[:10] for label in (visual_raw.get("labels") or [])][:4]
+        visual = parse_visual(entry.get("visual"), index, base_dir)
+        if layout in PHOTO_LAYOUTS and visual.kind != "photo":
+            raise PreparedError(
+                f"scene #{index} uses '{layout}' but has no photo visual; "
+                "set visual.kind=photo with a file, or pick a typographic layout"
+            )
+        if visual.kind == "photo" and layout not in PHOTO_LAYOUTS and layout not in ("summary", "closing"):
+            raise PreparedError(
+                f"scene #{index} has a photo visual but layout '{layout}'; "
+                f"photo scenes use: {', '.join(PHOTO_LAYOUTS)}"
+            )
         keywords = [str(word)[:8] for word in (entry.get("keywords") or [])][:4]
+        transition = str(entry.get("transition") or "").strip()
+        if transition not in TRANSITIONS:
+            transition = "dissolve" if visual.kind == "photo" else "cut"
         scenes.append(Scene(
             id=f"s{index:02d}",
             layout=layout,
             voiceover=voiceover[:120],
             on_screen=str(entry.get("on_screen") or voiceover)[:40],
-            visual=Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or layout)[:24], labels=labels),
+            visual=visual,
             evidence_ids=evidence_ids,
             keywords=keywords,
+            transition=transition,
         ))
     if not MIN_SCENES <= len(scenes) <= MAX_SCENES:
         raise PreparedError(
             f"a 3-minute cut needs {MIN_SCENES}-{MAX_SCENES} scenes, got {len(scenes)}"
         )
-    if scenes[0].layout != "hook":
-        raise PreparedError("the first scene must use layout 'hook'")
-    if scenes[-1].layout != "summary":
-        raise PreparedError("the last scene must use layout 'summary'")
+    if scenes[0].layout not in ("cover", "hook"):
+        raise PreparedError("the first scene must use layout 'cover' (or the legacy 'hook')")
+    if scenes[-1].layout not in ("closing", "summary"):
+        raise PreparedError("the last scene must use layout 'closing' (or the legacy 'summary')")
+    # Terminology: a proper noun must keep its original spelling. "超微半导体" in a
+    # script whose subject is AMD makes the narrator say one thing while the caption
+    # shows another, which is the exact complaint this check exists to prevent.
+    rows = [{"voiceover": scene.voiceover, "on_screen": scene.on_screen,
+             "keywords": list(scene.keywords)} for scene in scenes]
+    _locked, term_problems = terms.audit_board(rows)
+    if term_problems:
+        raise PreparedError("; ".join(term_problems[:4]))
+
     title = str(evidence.items[0].title or "知识速览")[:60]
     board = Storyboard(title=title, scenes=scenes)
     board.sources_line = "信息来源：" + "、".join(item.site for item in evidence.items[:3])
@@ -151,7 +228,7 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
         if candidate.is_file():
             payload = json.loads(candidate.read_text(encoding="utf-8"))
             evidence = parse_evidence(_field(payload, "evidence"))
-            board = parse_scenes(_field(payload, "scenes"), evidence)
+            board = parse_scenes(_field(payload, "scenes"), evidence, base_dir=directory)
             board.title = str(payload.get("topic") or board.title)[:60]
             check_density(board, int(payload.get("duration", MIN_DURATION)))
             return evidence, board
@@ -161,11 +238,18 @@ def load(directory: Path) -> tuple[Evidence, Storyboard]:
         evidence = Evidence.model_validate_json(evidence_path.read_text(encoding="utf-8"))
         board = Storyboard.model_validate_json(storyboard_path.read_text(encoding="utf-8"))
         known = {item.id for item in evidence.items}
+        for number, scene in enumerate(board.scenes, start=1):
+            visual = parse_visual(scene.visual.model_dump(), number, base_dir=directory)
+            scene.visual = visual
+            if scene.layout in PHOTO_LAYOUTS and visual.kind != "photo":
+                raise PreparedError(f"scene #{number} uses '{scene.layout}' but has no photo visual")
+            if visual.kind == "photo" and scene.layout not in PHOTO_LAYOUTS and scene.layout not in ("summary", "closing"):
+                raise PreparedError(f"scene #{number} has a photo visual but layout '{scene.layout}'")
         for scene in board.scenes:
             unknown = [value for value in scene.evidence_ids if value not in known]
             if unknown:
                 raise PreparedError(f"{scene.id} cites unknown evidence: {', '.join(unknown)}")
-            if scene.layout != "summary" and not scene.evidence_ids:
+            if scene.layout not in ("summary", "closing") and not scene.evidence_ids:
                 raise PreparedError(f"{scene.id} must cite at least one evidence id")
         if len(board.scenes) < MIN_SCENES:
             raise PreparedError(f"a 3-minute cut needs at least {MIN_SCENES} scenes")

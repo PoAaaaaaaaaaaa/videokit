@@ -8,10 +8,17 @@ from pydantic import BaseModel, Field, field_validator
 
 Aspect = Literal["9x16", "16x9"]
 
-# Ten visual styles the assistant chooses per scene; hook/summary are fixed roles.
-ContentLayout = Literal["magazine", "card", "immersive", "split", "kinetic",
+# Six compositions on one grid. The names say what the frame is *for*, because a
+# layout is chosen from the content, not from a catalogue of looks.
+#
+# Legacy names remain valid: an existing board or a habit still works, and each old
+# name resolves to the composition that does the same job (see render/layouts.py).
+ContentLayout = Literal["statement", "contrast", "list", "quote",
+                        "magazine", "card", "immersive", "split", "kinetic",
                         "echo", "banner", "chapter", "press", "glow"]
-Layout = Literal["hook", "summary", "magazine", "card", "immersive", "split", "kinetic",
+Layout = Literal["cover", "closing", "statement", "contrast", "list", "quote", "stat",
+                 "photo_full", "photo_split", "photo_plate",
+                 "hook", "summary", "magazine", "card", "immersive", "split", "kinetic",
                  "echo", "banner", "chapter", "press", "glow"]
 
 MIN_DURATION = 180
@@ -70,11 +77,23 @@ class Evidence(BaseModel):
         return items
 
 
+PHOTO_MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "still")
+
+
 class Visual(BaseModel):
     kind: Literal["builtin_diagram", "photo"] = "builtin_diagram"
     key: str = "card"
     labels: list[str] = Field(default_factory=list)
     query: str | None = None
+    # Photographic plate: a repo-relative image file the assistant chose on the web,
+    # where it came from, the subject point the crop must keep, and how it moves.
+    file: str | None = None
+    url: str | None = None
+    source: str | None = None
+    credit: str | None = None
+    label: str | None = None
+    focus: list[float] | None = None
+    motion: str | None = None
 
 
 class Scene(BaseModel):
@@ -86,6 +105,8 @@ class Scene(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
     # Short highlighted words shown by kinetic/immersive layouts, in speaking order.
     keywords: list[str] = Field(default_factory=list)
+    # How this scene enters the cut: cut, dissolve, push_left, push_up.
+    transition: str = "cut"
 
 
 class Storyboard(BaseModel):
@@ -134,6 +155,14 @@ class TimelineScene(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     # Resolved from the storyboard so the renderer never needs the board itself.
     on_screen: str = ""
+    # Photographic plate resolved for this scene; empty for typographic scenes.
+    photo: str = ""
+    photo_label: str = ""
+    photo_credit: str = ""
+    photo_focus: list[float] = Field(default_factory=lambda: [0.5, 0.45])
+    photo_motion: str = "zoom_in"
+    # How this scene enters: cut (default), dissolve, push_left, push_up or wipe.
+    transition: str = "cut"
 
 
 class Timeline(BaseModel):

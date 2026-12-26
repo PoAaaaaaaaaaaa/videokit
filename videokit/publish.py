@@ -113,6 +113,10 @@ def publish_outputs(work_dir: Path, topic: str, repo: str, token: str,
         raise PublishError(f"no rendered video found in {work_dir}")
     extras = [path for path in (work_dir / "sources.md", work_dir / "captions.srt",
                                 work_dir / "timeline.json") if path.exists()]
+    # Covers ship with the video, so the uploader never has to make one by hand.
+    cover_dir = work_dir / "covers"
+    if cover_dir.is_dir():
+        extras.extend(sorted(cover_dir.glob("*.png")))
     tag = f"{TAG_PREFIX}-{job_slug(topic)}-{run_id or os.environ.get('GITHUB_RUN_ID', 'local')}"
     assets = upload_asset(repo, token, tag, f"VideoKit · {topic[:60]}", videos + extras,
                           notes=f"主题：{topic}")
@@ -122,6 +126,7 @@ def publish_outputs(work_dir: Path, topic: str, repo: str, token: str,
         "release": f"https://github.com/{repo}/releases/tag/{tag}",
         "downloads": assets,
         "videos": {asset["name"]: asset["url"] for asset in assets if asset["name"].endswith(".mp4")},
+        "covers": {asset["name"]: asset["url"] for asset in assets if asset["name"].endswith(".png")},
     }
 
 

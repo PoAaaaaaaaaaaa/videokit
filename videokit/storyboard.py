@@ -20,10 +20,17 @@ SYSTEM = """你在为一个中文知识短视频写分镜，成片必须不短�
 - voiceover: 中文口语一句，长度不超过用户消息给出的上限，信息密度高，不复述上一幕
 - on_screen: 画面主文案，6-18 字，是这一幕的视觉标题
 - keywords: 2-4 个短词（每个 2-6 字），按旁白顺序出现，用于逐词弹出与对比标签
-- visual: {"kind":"builtin_diagram","key":"任意短标识","labels":[最多4个短词]}
+- visual: {"kind":"builtin_diagram","key":"任意短标识","labels":[最多4个短词]}；照片版式用 {"kind":"photo","file":"assets/photo/s01.jpg","focus":[0.5,0.45],"motion":"zoom_in","label":"照片说明"}
 - evidence_ids: 只能引用给定证据的 id
 
 可选 layout（按内容性质选，同一风格不要连续超过两幕）：
+- photo_full 全幅照片：一张能代表这一幕的实拍图铺满画面，标题压在图上；最常用于具体事物、人物、地点、产品
+- photo_split 左图右文：照片占一侧，文字在另一侧，适合名词解释与细节
+- photo_plate 相片卡：照片装进版面里，像杂志内页，适合证据、对比与回顾
+- statement 大字断言：一句结论，留白多
+- contrast 左右对照：两件事对比
+- list 编号分条：确实在枚举时用
+- quote 引用大字
 - magazine 杂志封面：开场、小节标题
 - card 信息卡片：定义、结论
 - immersive 沉浸全屏：有冲击力的结论
@@ -122,6 +129,27 @@ def from_llm(payload: dict, evidence: Evidence) -> Storyboard:
         evidence_ids = [str(value) for value in (raw.get("evidence_ids") or []) if str(value) in known]
         visual_raw = raw.get("visual") if isinstance(raw.get("visual"), dict) else {}
         labels = [str(label)[:10] for label in (visual_raw.get("labels") or [])][:4]
+        photo = str(visual_raw.get("kind") or "") == "photo" and str(visual_raw.get("file") or "").strip()
+        if layout in ("photo_full", "photo_split", "photo_plate") and not photo:
+            layout = "statement"
+        if not photo and layout in ("photo_full", "photo_split", "photo_plate"):
+            layout = STYLES[index % len(STYLES)]
+        visual = Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or layout)[:24], labels=labels)
+        if photo:
+            focus_raw = visual_raw.get("focus")
+            focus = None
+            if isinstance(focus_raw, (list, tuple)) and len(focus_raw) == 2:
+                try:
+                    focus = [min(1.0, max(0.0, float(focus_raw[0]))), min(1.0, max(0.0, float(focus_raw[1])))]
+                except (TypeError, ValueError):
+                    focus = None
+            visual = Visual(kind="photo", key="photo", labels=labels,
+                            file=str(visual_raw.get("file") or "")[:200],
+                            url=(str(visual_raw.get("url") or "").strip() or None),
+                            source=(str(visual_raw.get("source") or "").strip() or None)[:60],
+                            credit=(str(visual_raw.get("credit") or "").strip() or None)[:120],
+                            label=(str(visual_raw.get("label") or "").strip() or None)[:60],
+                            focus=focus, motion=str(visual_raw.get("motion") or "zoom_in"))
         voiceover = clean_voice(raw.get("voiceover", ""))
         try:
             scenes.append(Scene(
@@ -129,7 +157,7 @@ def from_llm(payload: dict, evidence: Evidence) -> Storyboard:
                 layout=layout,
                 voiceover=voiceover,
                 on_screen=clean_screen(raw.get("on_screen", "") or headline(voiceover)),
-                visual=Visual(kind="builtin_diagram", key=str(visual_raw.get("key") or layout)[:24], labels=labels),
+                visual=visual,
                 evidence_ids=evidence_ids,
                 keywords=keywords_of(voiceover, [str(word)[:6] for word in (raw.get("keywords") or [])]),
             ))
