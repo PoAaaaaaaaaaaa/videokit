@@ -1,0 +1,52 @@
+name: vox-verify
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install python deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python -m pip install -q -e .
+      - name: Start VoxCPM servers via production setup script
+        run: python3 scripts/voxcpm_setup.py start
+      - name: Synthesize via production tts.py and verify audio
+        run: |
+          python3 - <<'PY2'
+          import os, json, wave, hashlib
+          from pathlib import Path
+          from videokit.providers import tts as T
+          from videokit.config import Settings
+          os.environ['VIDEOKIT_TTS_ENGINE']='voxcpm'
+          s=Settings.from_env()
+          print('settings tts_engine:', s.tts_engine, 'rate:', s.tts_rate, flush=True)
+          out=Path('/tmp/verify_audio'); out.mkdir()
+          samples=[
+            '接上以后有三条独立通道：视频、音频、控制；任意一路可关，但不能全关。',
+            '官方标称默认码率 8 Mbps，延迟 35 到 70 毫秒，大概一秒就能看到第一帧画面。',
+            '别把它当木马，它开源免费，用完之后手机里也不留东西。',
+          ]
+          for i,l in enumerate(samples):
+              p,d,hit,r=T.synthesize(l,'default',out,f'rate_{s.tts_rate}',engine=s.tts_engine,options={'ports_file':str(Path('.voxcpm/ports.json').resolve()),'strict_engine':True})
+              # rename copy to numbered file for easier listening
+              dst=out/f'line{i}.mp3'
+              dst.write_bytes(Path(p).read_bytes())
+              print(f'line {i}: {dst.name} bytes={dst.stat().st_size} dur={d:.2f}s hit={hit}',flush=True)
+          PY2
+      - name: Publish sample clips to verification release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=voxcpm-verify-sample
+          gh release view $TAG --repo ${{ github.repository }} || gh release create $TAG --repo ${{ github.repository }} --title "VoxCPM verification sample" --notes "Production voxcpm_setup.py + tts.py output" --latest=false
+          gh release upload $TAG /tmp/verify_audio/line0.mp3 /tmp/verify_audio/line1.mp3 /tmp/verify_audio/line2.mp3 --clobber --repo ${{ github.repository }}
+      - name: Stop VoxCPM servers
+        if: always()
+        run: python3 scripts/voxcpm_setup.py stop || true
