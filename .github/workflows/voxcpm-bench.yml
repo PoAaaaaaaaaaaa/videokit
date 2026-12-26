@@ -7,40 +7,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: CPU info
-        run: nproc; lscpu | head -25; free -h
-      - name: Clone VoxCPM.cpp
+      - name: Clone VoxCPM.cpp and build
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nlohmann-json3-dev cmake g++ ffmpeg
           git clone --depth 1 https://github.com/bluryar/VoxCPM.cpp.git /tmp/vox
-          mkdir -p /tmp/vox/third_party/json/include
-          curl -sSL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz | tar -xJ -C /tmp -J --strip-components=2 json-single_include/nlohmann 2>/dev/null || true
-          ls /tmp/nlohmann || find / -name 'json.hpp' 2>/dev/null | head
-      - name: Download model and reference
+          cmake -S /tmp/vox -B /tmp/vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF
+          cmake --build /tmp/vox/build --target voxcpm_tts -j $(nproc)
+          ldd /tmp/vox/build/examples/voxcpm_tts
+      - name: Download model
         run: |
-          cd /tmp
+          mkdir -p models/voxcpm
           python3 - <<'PY2'
           import urllib.request, time, os
           url='https://hf-mirror.com/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf'
           t=time.time()
-          urllib.request.urlretrieve(url,'/tmp/model.gguf')
-          print('model MB', os.path.getsize('/tmp/model.gguf')/1e6, 'secs', round(time.time()-t,1), flush=True)
+          urllib.request.urlretrieve(url,'models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')
+          print('model MB', os.path.getsize('models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')/1e6, 'secs', round(time.time()-t,1), flush=True)
           PY2
-      - name: Build voxcpm_tts
-        run: |
-          cd /tmp/vox
-          ls third_party
-          apt-get update -qq || sudo apt-get update -qq
-          sudo apt-get install -y -qq libjson-c-dev nlohmann-json3-dev cmake g++ ffmpeg
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF
-          cmake --build build --target voxcpm_tts -j $(nproc)
-          find build -name voxcpm_tts
+          sha256sum models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf | tee models/voxcpm/SHA256SUMS
       - name: Synthesize benchmark lines
         run: |
-          BIN=$(find /tmp/vox/build -name voxcpm_tts -type f | head -1)
+          BIN=/tmp/vox/build/examples/voxcpm_tts
+          $BIN --help 2>&1 | head -60 || true
           REF=/tmp/ref.wav
           curl -sSL https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav -o $REF
           python3 - "$BIN" "$REF" <<'PY2'
-          import subprocess,sys,time,wave,os
+          import subprocess,sys,time,wave,os,concurrent.futures as cf
           binp,ref=sys.argv[1],sys.argv[2]
           text='我刚才发来了短信他让我买这个防盗警报器和玄关辅助锁和外面的感应灯'
           lines=[
@@ -49,22 +41,39 @@ jobs:
             '接上以后有三条独立通道：视频、音频、控制；任意一路可关，但不能全关。',
             '官方标称：默认码率 8 Mbps，延迟 35 到 70 毫秒，约 1 秒看到首帧。',
             '手机里的 Controller 线程收到消息，交给系统隐藏接口注入，应用就收到触摸。',
+            '再看鼠标的反向旅程：点一下，SDL 把它变成控制消息，顺控制 socket 到手机。',
           ]
-          for i,l in enumerate(lines):
+          def one(item):
+            i,l=item
             out=f'/tmp/out{i}.wav'
             t=time.time()
-            p=subprocess.run([binp,'--model-path','/tmp/model.gguf','--prompt-audio',ref,'--prompt-text',text,'--text',l,'--output',out,'--backend','cpu','--threads',str(os.cpu_count()),'--inference-timesteps','10','--cfg-value','2.0','--seed','1234'],capture_output=True,text=True,timeout=900)
+            p=subprocess.run([binp,'--model-path','models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf','--prompt-audio',ref,'--prompt-text',text,'--text',l,'--output',out,'--backend','cpu','--threads','2','--inference-timesteps','10','--cfg-value','2.0'],capture_output=True,text=True,timeout=900)
             dt=time.time()-t
             dur=0
             try:
               with wave.open(out) as w: dur=w.getnframes()/w.getframerate()
-            except Exception as e: print('wave err',e)
-            print(f'line {i}: rc={p.returncode} wall={dt:.2f}s audio={dur:.2f}s chars={len(l)}',flush=True)
-            if p.returncode!=0: print(p.stdout[-500:],p.stderr[-1500:],flush=True)
+            except Exception as e: pass
+            if p.returncode!=0: print('err tail',p.stderr[-800:],p.stdout[-500:],flush=True)
+            return f'line {i}: rc={p.returncode} wall={dt:.2f}s audio={dur:.2f}s chars={len(l)}'
+          t0=time.time()
+          for item in enumerate(lines[:2]):
+            print('serial '+one(item),flush=True)
+          with cf.ThreadPoolExecutor(max_workers=2) as ex:
+            for res in ex.map(one, list(enumerate(lines))[2:]):
+              print('parallel2 '+res,flush=True)
+          print('total bench secs',round(time.time()-t0,1),flush=True)
           PY2
-      - name: Upload sample audio
-        uses: actions/upload-artifact@v4
-        with:
-          name: vox-bench-audio
-          path: /tmp/out*.wav
-          if-no-files-found: warn
+      - name: Publish runtime and model to fixed Release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=voxcpm-runtime-v1
+          gh release view $TAG --repo ${{ github.repository }} || gh release create $TAG --repo ${{ github.repository }} --title "VoxCPM 1.5 runtime" --notes "VoxCPM.cpp CPU binary + Q8_0 weights + SHA256" --latest=false
+          cp /tmp/vox/build/examples/voxcpm_tts models/voxcpm/
+          ldd /tmp/vox/build/examples/voxcpm_tts | grep -v '=> /lib\|=> /usr/lib\|ld-linux' || true
+          (cd models/voxcpm && sha256sum voxcpm_tts >> SHA256SUMS)
+          gh release upload $TAG models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf models/voxcpm/voxcpm_tts models/voxcpm/SHA256SUMS --clobber --repo ${{ github.repository }}
+          mkdir -p /tmp/wavs
+          cp /tmp/out*.wav /tmp/wavs/
+          ffmpeg -y -loglevel error -i /tmp/wavs/out0.wav -i /tmp/wavs/out1.wav -i /tmp/wavs/out2.wav -filter_complex "[0:a][1:a][2:a]concat=n=3:v=0:a=1" /tmp/wavs/sample.mp3
+          gh release upload $TAG /tmp/wavs/sample.mp3 --clobber --repo ${{ github.repository }}
