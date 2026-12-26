@@ -30,6 +30,8 @@ def _open(path: Path):
     from PIL import Image, ImageOps
 
     with Image.open(path) as raw:
+        if raw.width * raw.height > 36_000_000:
+            raise ValueError("image exceeds 36 megapixels")
         raw.load()
         upright = ImageOps.exif_transpose(raw)
         return upright.convert("RGB")
@@ -105,6 +107,9 @@ def main(argv: list[str]) -> int:
         _emit({"ok": False, "error": "usage: probe <file> | thumb <src> <dst> | check <dir>"})
         return 2
     command = argv[1]
+    if command == "batch" and 3 <= len(argv) <= 42:
+        _emit({"images": [probe(Path(f)) for f in argv[2:]]})
+        return 0
     if command == "probe" and len(argv) >= 3:
         _emit(probe(Path(argv[2])))
         return 0

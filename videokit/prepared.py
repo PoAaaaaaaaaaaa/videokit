@@ -135,6 +135,11 @@ def parse_scenes(raw: object, evidence: Evidence, base_dir: Path | None = None) 
                 f"use cover, {', '.join(STYLES)}, or closing"
             )
         voiceover = str(entry.get("voiceover") or "").strip()
+        if len(voiceover) > 120 or len(str(entry.get("on_screen") or voiceover).strip()) > 40:
+            raise PreparedError(f"scene #{index}: voiceover >120 or on_screen >40; refusing truncation")
+        words = entry.get("keywords") or []
+        if len(words) > 4 or any(len(str(w)) > 8 for w in words):
+            raise PreparedError(f"scene #{index}: at most four keywords of eight characters")
         if len(voiceover) < 4:
             raise PreparedError(f"scene #{index} needs a voiceover")
         evidence_ids = [str(value) for value in (entry.get("evidence_ids") or [])]

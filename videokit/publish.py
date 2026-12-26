@@ -41,17 +41,13 @@ def _request(url: str, token: str, method: str = "GET", body: bytes | None = Non
 
 
 def ensure_public(repo: str, token: str) -> bool:
-    """Flips the repository to public so links work without a login."""
+    """Only publish to an already-public repository."""
     status, payload = _request(f"{API}/repos/{repo}", token)
     if status != 200:
         raise PublishError(f"cannot read repository {repo}: HTTP {status}")
     if not payload.get("private", True):
         return False
-    status, _payload = _request(f"{API}/repos/{repo}", token, method="PATCH",
-                                body=json.dumps({"private": False}).encode())
-    if status not in (200, 201):
-        raise PublishError(f"cannot make {repo} public: HTTP {status}")
-    return True
+    raise PublishError("public VideoKit repository required; visibility was not changed")
 
 
 def upload_asset(repo: str, token: str, tag: str, title: str, files: list[Path],

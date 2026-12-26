@@ -216,10 +216,9 @@ def audit_scene(voiceover: str, on_screen: str, keywords: list[str],
         for hit in terms.rewritten(text):
             problems.append(f"{layer}{hit}")
 
-    for key, canonical in terms.canonical.items():
-        if key in SPOKEN_IN_CHINESE:
-            continue          # the Chinese expansion is how it is actually said
-        if not terms.uses(voice, canonical):
+    # Require whole spoken terms, not unrelated substrings locked in a different scene.
+    for canonical in LockedTerms().lock_text(voice):
+        if canonical.upper() in SPOKEN_IN_CHINESE:
             continue
         shown = terms.uses(screen, canonical) or any(terms.uses(chip, canonical) for chip in chips)
         if not shown:

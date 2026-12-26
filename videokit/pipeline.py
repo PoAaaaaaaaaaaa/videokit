@@ -220,7 +220,7 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     base = timeline_stage.build(board, audio, settings.tts_voice, brief.duration, width, height, brief.aspects)
     base, pacing_notes = _close_to_minimum(base, board, audio)
     timings["pacing_notes"] = float(len(pacing_notes))
-    if base.duration < MIN_DURATION - 0.5:
+    if base.duration < MIN_DURATION:
         return JobResult(
             job_id=work_dir.name, status="needs_review", template=brief.template,
             duration=base.duration, timings=timings,
@@ -270,7 +270,7 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
         hero = _cover_hero(board, work_dir)
         for aspect in ("16x9", "3x4"):
             cover_stage.make_covers(board.title, hook, takeaway, cover_dir,
-                                    kicker=f"知识速览 · {board.title[:14]}", aspect=aspect,
+                                    kicker=("知识速览 · " + board.title.split("：")[0] if len(board.title.split("：")[0]) <= 20 else "知识速览"), aspect=aspect,
                                     hero=hero)
         timings["covers"] = 0.0
     except Exception as error:     # a cover must never fail the video

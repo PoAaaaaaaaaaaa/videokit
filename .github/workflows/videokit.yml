@@ -78,7 +78,8 @@ jobs:
           VIDEOKIT_LLM_BASE_URL: ${{ vars.VIDEOKIT_LLM_BASE_URL }}
           VIDEOKIT_LLM_API_KEY: ${{ secrets.VIDEOKIT_LLM_API_KEY }}
           VIDEOKIT_LLM_MODEL: ${{ vars.VIDEOKIT_LLM_MODEL }}
-          VIDEOKIT_VOICE: ${{ vars.VIDEOKIT_VOICE }}
+          VIDEOKIT_RATE: ${{ vars.VIDEOKIT_RATE || '1.3' }}
+          VIDEOKIT_VOICE: ${{ vars.VIDEOKIT_VOICE || 'zh-CN-XiaoxiaoNeural' }}
           # Narration engine: edge (free, keyless) or fish (Fish Speech, cloned timbre).
           VIDEOKIT_TTS_ENGINE: ${{ vars.VIDEOKIT_TTS_ENGINE || 'edge' }}
           VIDEOKIT_FISH_MODEL: ${{ vars.VIDEOKIT_FISH_MODEL || 's1' }}
@@ -87,18 +88,24 @@ jobs:
           # Written->spoken pairs, so a name is read the way the caption spells it.
           VIDEOKIT_PRONUNCIATIONS: ${{ vars.VIDEOKIT_PRONUNCIATIONS }}
           VIDEOKIT_FONTS: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+          INPUT_TOPIC: ${{ inputs.topic }}
+          INPUT_JOB: ${{ inputs.job }}
+          INPUT_DURATION: ${{ inputs.duration }}
+          INPUT_ASPECTS: ${{ inputs.aspects }}
+          INPUT_TEMPLATE: ${{ inputs.template }}
+          INPUT_PREVIEW: ${{ inputs.preview }}
         run: |
           FLAGS=""
-          if [ "${{ inputs.preview }}" = "1" ]; then FLAGS="--preview"; fi
-          JOB="${{ inputs.job }}"
+          if [ "$INPUT_PREVIEW" = "1" ]; then FLAGS="--preview"; fi
+          JOB="$INPUT_JOB"
           set +e
           START=$(date +%s)
           if [ -n "$JOB" ]; then
-            videokit make --job "$JOB" --duration "${{ inputs.duration }}" --template "${{ inputs.template }}" \
-              --aspects "${{ inputs.aspects }}" $FLAGS --out ./outputs > result.json 2> progress.log
+            videokit make --job "$JOB" --duration "$INPUT_DURATION" --template "$INPUT_TEMPLATE" \
+              --aspects "$INPUT_ASPECTS" $FLAGS --out ./outputs > result.json 2> progress.log
           else
-            videokit make "${{ inputs.topic }}" --template "${{ inputs.template }}" \
-              --duration "${{ inputs.duration }}" --aspects "${{ inputs.aspects }}" $FLAGS \
+            videokit make "$INPUT_TOPIC" --template "$INPUT_TEMPLATE" \
+              --duration "$INPUT_DURATION" --aspects "$INPUT_ASPECTS" $FLAGS \
               --out ./outputs > result.json 2> progress.log
           fi
           CODE=$?
@@ -118,6 +125,7 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          set -o pipefail
           JOB_DIR=$(python -c "import json;print(json.load(open('result.json'))['job_id'])" 2>/dev/null)
           TOPIC=$(python -c "import json;d=json.load(open('result.json'));print(d.get('topic') or '')" 2>/dev/null)
           if [ -z "$TOPIC" ]; then
@@ -133,10 +141,10 @@ jobs:
           try:
               data = json.load(open("publish.json", encoding="utf-8"))
           except Exception:
-              raise SystemExit(0)
+              raise SystemExit(1)
           if not data.get("ok"):
               print("publish failed:", data.get("error"))
-              raise SystemExit(0)
+              raise SystemExit(1)
           print("\n## 直接下载\n")
           for name, url in (data.get("videos") or {}).items():
               print(f"- [{name}]({url})")

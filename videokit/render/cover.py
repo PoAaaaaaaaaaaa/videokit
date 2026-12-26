@@ -98,7 +98,7 @@ def _break_points(text: str) -> list[int]:
             continue
         if not _inside_glued(text, index):
             allowed.append(index)
-    return allowed
+    return [i for i in allowed if text[i] not in "，。！？；：、,.;:!?）)」』”" and not (text[i-1].isascii() and text[i].isascii() and not text[i-1].isspace() and not text[i].isspace())] + [len(text)]
 
 
 def _inside_glued(text: str, index: int) -> bool:
@@ -138,7 +138,7 @@ def _greedy(text: str, font, width: int, allowed: list[int]) -> list[str]:
         if best <= start:
             # No legal break fits. Take the smallest glued unit that starts here,
             # so the word moves to the next line whole.
-            unit = _glued_unit(text, start)
+            unit = next((pt - start for pt in allowed if pt > start), len(text) - start)
             best = start + max(1, unit)
         lines.append(text[start:best].strip())
         start = best
@@ -193,17 +193,24 @@ def _fit(text: str, width: int, height: int, start: int, minimum: int,
     that drops the end of its own headline is worse than one set a size smaller.
     """
     size = start
-    while size > minimum:
+    fallback = None
+    while size >= 10:
         font = load(size, weight)
         lines = _wrap(text, font, width)
-        line_height = int(size * 1.18)
-        if len(lines) <= max_lines and len(lines) * line_height <= height:
-            return font, lines, line_height
-        size = int(size * 0.95)
-    font = load(minimum, weight)
-    lines = _wrap(text, font, width)
-    # Only now, at the floor, is a cut acceptable, and only the tail of a 3rd line.
-    return font, lines[:max_lines], int(minimum * 1.18)
+        lead = int(size * 1.18)
+        if (len(lines) <= max_lines and len(lines) * lead <= height
+                and all(_measure(line, font) <= width for line in lines)
+                and "".join("".join(lines).split()) == "".join(text.split())):
+            if len(lines) == 1 or len(lines[-1].strip()) > 1:
+                return font, lines, lead
+            if fallback is None:
+                fallback = (font, lines, lead)
+            if size < minimum and fallback:
+                break
+        size = min(size - 1, int(size * 0.95))
+    if fallback:
+        return fallback
+    raise ValueError("cover headline cannot fit without truncation")
 
 
 def _ink_top(font, reference: str = "国") -> int:
@@ -269,7 +276,7 @@ def _question(width: int, height: int, kicker: str, headline: str, subline: str,
     label = load(max(18, width // 52), "bold")
     draw.text((pad, pad), kicker, font=label, fill=muted)
 
-    text = headline if headline.endswith("？") else f"{headline}？"
+    text = headline if headline.endswith(("？", "?")) else f"{headline}？"
     font, lines, line_height = _fit(text, int(width * 0.82), int(height * 0.56),
                                    max(44, width // 14), max(30, width // 26), max_lines=3)
     body = load(max(20, width // 48), "regular") if subline else None
@@ -402,7 +409,7 @@ def make_covers(title: str, headline: str, subline: str, out_dir: Path, *,
     covers: list[Cover] = []
     order = list(styles)
     if hero is not None and Path(hero).is_file():
-        order = ["photo", *order]
+        order = [*order, "photo"]
     for style in order:
         painter = STYLES.get(style)
         if painter is None:

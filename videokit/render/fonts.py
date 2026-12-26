@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 CANDIDATES = [
+    "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",

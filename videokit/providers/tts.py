@@ -158,6 +158,8 @@ def synthesize(text: str, voice: str, cache_dir: Path, rate: float = DEFAULT_TTS
     spoken = reading.spoken
     cache_dir.mkdir(parents=True, exist_ok=True)
     engine = (engine or "edge").lower()
+    if engine not in ("edge", "fish"):
+        raise TTSError(f"Unsupported engine: {engine}; explicitly select edge for this build")
     marks = [(span.written_len, span.spoken_len) for span in reading.spans]
     extra = json.dumps(marks, ensure_ascii=False) if marks else ""
     target = cache_dir / f"{cache_key(spoken, voice, rate, engine, extra)}.mp3"

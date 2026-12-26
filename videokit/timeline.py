@@ -14,13 +14,14 @@ engine timings, and it never depends on the visual layout.
 from __future__ import annotations
 
 import re
+import math
 from pathlib import Path
 
 from .captions import Line, split_verbatim, srt_time, verify
 from .schemas import Caption, Storyboard, Timeline, TimelineScene
 
 MIN_SCENE = 2.2
-MAX_SCENE = 16.0
+MAX_SCENE = 16.0  # pacing advice only; never cap measured audio
 # Small hold after the voice stops, so a scene does not cut on the last syllable.
 SCENE_HOLD = 0.35
 
@@ -102,7 +103,9 @@ def build(board: Storyboard, audio: dict[str, tuple[str, float]], voice: str,
     cursor = 0.0
     for scene in board.scenes:
         path, measured = audio[scene.id]
-        duration = min(MAX_SCENE, max(MIN_SCENE, measured + SCENE_HOLD))
+        if not math.isfinite(measured) or measured <= 0:
+            raise ValueError(f"{scene.id}: invalid narration duration {measured}")
+        duration = max(MIN_SCENE, measured + SCENE_HOLD)
         captions = captions_for(scene.voiceover, cursor, duration, line_limit)
         visual = scene.visual
         photo = visual.file if visual.kind == "photo" and visual.file else ""
@@ -122,7 +125,7 @@ def build(board: Storyboard, audio: dict[str, tuple[str, float]], voice: str,
     total = round(cursor, 2)
     return Timeline(
         width=width, height=height, duration=total, voice=voice, scenes=scenes,
-        aspects=aspects or ["9x16", "16x9"], captions_srt="captions.srt",
+        aspects=aspects or ["16x9"], captions_srt="captions.srt",
     )
 
 

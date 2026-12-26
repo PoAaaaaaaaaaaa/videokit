@@ -51,6 +51,8 @@ class Settings:
         rate = os.environ.get("VIDEOKIT_RATE", "").strip()
         try:
             tts_rate = float(rate) if rate else DEFAULT_TTS_RATE
+            if not 0.7 <= tts_rate <= 2.0:
+                tts_rate = DEFAULT_TTS_RATE
         except ValueError:
             tts_rate = DEFAULT_TTS_RATE
         engine = (os.environ.get("VIDEOKIT_TTS_ENGINE") or "edge").strip().lower()
@@ -64,7 +66,7 @@ class Settings:
             llm_api_key=os.environ.get("VIDEOKIT_LLM_API_KEY"),
             llm_model=os.environ.get("VIDEOKIT_LLM_MODEL", "gpt-4o-mini"),
             tts_engine=engine,
-            tts_voice=os.environ.get("VIDEOKIT_VOICE", DEFAULT_VOICE),
+            tts_voice=os.environ.get("VIDEOKIT_VOICE") or DEFAULT_VOICE,
             tts_rate=tts_rate,
             fish_api_key=os.environ.get("FISH_API_KEY"),
             fish_model=os.environ.get("VIDEOKIT_FISH_MODEL", DEFAULT_FISH_MODEL),
