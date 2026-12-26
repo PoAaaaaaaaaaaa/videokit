@@ -34,12 +34,10 @@ jobs:
             '别把它当木马，它开源免费，用完之后手机里也不留东西。',
           ]
           for i,l in enumerate(samples):
-              p,d,hit,r=T.synthesize(l,'default',out,f'rate_{s.tts_rate}',engine=s.tts_engine,options={'ports_file':str(Path('.voxcpm/ports.json').resolve()),'strict_engine':True})
-              # rename copy to numbered file for easier listening
+              p,d,hit,r=T.synthesize(l,'default',out,float(s.tts_rate),engine=s.tts_engine,options={'ports_file':str(Path('.voxcpm/ports.json').resolve()),'strict_engine':True})
               dst=out/f'line{i}.mp3'
               dst.write_bytes(Path(p).read_bytes())
               print(f'line {i}: {dst.name} bytes={dst.stat().st_size} dur={d:.2f}s hit={hit}',flush=True)
-          PY2
       - name: Publish sample clips to verification release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
