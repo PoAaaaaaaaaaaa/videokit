@@ -29,9 +29,9 @@ jobs:
           free -h
           MODEL=$PWD/models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf
           mkdir -p /tmp/voices1 /tmp/voices2
-          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices1 --port 18081 --threads 2 --inference-timesteps 8 --host 127.0.0.1 > /tmp/s1.log 2>&1 &
+          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices1 --port 18081 --threads 2 --inference-timesteps 8 --host 127.0.0.1 --disable-auth > /tmp/s1.log 2>&1 &
           P1=$!
-          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices2 --port 18082 --threads 2 --inference-timesteps 8 --host 127.0.0.1 > /tmp/s2.log 2>&1 &
+          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices2 --port 18082 --threads 2 --inference-timesteps 8 --host 127.0.0.1 --disable-auth > /tmp/s2.log 2>&1 &
           P2=$!
           trap "kill $P1 $P2 2>/dev/null || true; tail -20 /tmp/s1.log; tail -20 /tmp/s2.log" EXIT
           python3 - <<'PY2'
