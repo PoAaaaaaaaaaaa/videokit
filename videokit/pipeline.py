@@ -227,7 +227,8 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
 
     stage_start = time.time()
     width, height = geometry(brief.aspects[0], brief.preview)
-    base = timeline_stage.build(board, audio, settings.tts_voice, brief.duration, width, height, brief.aspects)
+    voice_label = f"{settings.tts_engine}:narrator" if settings.tts_engine == "voxcpm" else settings.tts_voice
+    base = timeline_stage.build(board, audio, voice_label, brief.duration, width, height, brief.aspects)
     base, pacing_notes = _close_to_minimum(base, board, audio)
     timings["pacing_notes"] = float(len(pacing_notes))
     if base.duration < MIN_DURATION:
