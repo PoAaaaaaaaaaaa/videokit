@@ -7,57 +7,56 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Clone VoxCPM.cpp archive and build (no apt, no git clone)
-        timeout-minutes: 8
+      - name: Restore VoxCPM runtime and model from Release
         run: |
           set -e
-          cd /tmp
-          curl -fL --connect-timeout 10 --max-time 60 -o vox.tar.gz https://codeload.github.com/bluryar/VoxCPM.cpp/tar.gz/refs/heads/main
-          tar -xzf vox.tar.gz
-          mv VoxCPM.cpp-main vox
+          mkdir -p /tmp/voxbin models/voxcpm
+          BASE=https://github.com/${{ github.repository }}/releases/download/voxcpm-runtime-v1
+          curl -fL --retry 3 -o models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf $BASE/voxcpm1.5-q8_0-audiovae-f16.gguf
+          ls -la models/voxcpm/
+          curl -fL --connect-timeout 10 --max-time 60 -o /tmp/vox.tar.gz https://codeload.github.com/bluryar/VoxCPM.cpp/tar.gz/refs/heads/main
+          cd /tmp && tar -xzf vox.tar.gz && mv VoxCPM.cpp-main vox
           mkdir -p vox/third_party/json/include/nlohmann
           curl -fL --connect-timeout 10 --max-time 60 -o vox/third_party/json/include/nlohmann/json.hpp https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp
-          cmake --version | head -1; g++ --version | head -1
-          cmake -S vox -B vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=OFF
-          cmake --build vox/build --target voxcpm_tts -j $(nproc)
-          ldd vox/build/examples/voxcpm_tts
-      - name: Download model from ModelScope (primary) or hf-mirror (fallback)
-        timeout-minutes: 5
+          cmake -S vox -B vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF
+          cmake --build vox/build --target voxcpm-server -j $(nproc)
+          cp vox/build/examples/voxcpm-server /tmp/voxbin/voxcpm-server
+          ls -la /tmp/voxbin
+      - name: Benchmark 2 persistent servers
+        timeout-minutes: 10
         run: |
           set -e
-          mkdir -p models/voxcpm
+          free -h
+          MODEL=$PWD/models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf
+          mkdir -p /tmp/voices1 /tmp/voices2
+          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices1 --port 18081 --threads 2 --inference-timesteps 8 --host 127.0.0.1 > /tmp/s1.log 2>&1 &
+          P1=$!
+          /tmp/voxbin/voxcpm-server --model-path $MODEL --model-name voxcpm-1.5 --voice-dir /tmp/voices2 --port 18082 --threads 2 --inference-timesteps 8 --host 127.0.0.1 > /tmp/s2.log 2>&1 &
+          P2=$!
+          trap "kill $P1 $P2 2>/dev/null || true; tail -20 /tmp/s1.log; tail -20 /tmp/s2.log" EXIT
           python3 - <<'PY2'
-          import urllib.request, time, os
-          urls=[
-            'https://www.modelscope.cn/models/bluryar/VoxCPM-GGUF/resolve/master/voxcpm1.5-q8_0-audiovae-f16.gguf',
-            'https://hf-mirror.com/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf',
-            'https://huggingface.co/bluryar/VoxCPM-GGUF/resolve/main/voxcpm1.5-q8_0-audiovae-f16.gguf',
-          ]
-          dest='models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf'
-          for url in urls:
-              t=time.time()
+          import urllib.request,json,time,os,concurrent.futures as cf
+          for _ in range(60):
               try:
-                  print('trying',url,flush=True)
-                  urllib.request.urlretrieve(url,dest)
-                  print('model MB', os.path.getsize(dest)/1e6, 'secs', round(time.time()-t,1), flush=True)
+                  urllib.request.urlopen('http://127.0.0.1:18081/healthz',timeout=2)
+                  urllib.request.urlopen('http://127.0.0.1:18082/healthz',timeout=2)
                   break
-              except Exception as e:
-                  print('fail',type(e).__name__,str(e)[:200],flush=True)
-          else:
-              raise SystemExit('all model urls failed')
-          PY2
-          sha256sum models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf | tee models/voxcpm/SHA256SUMS
-      - name: Synthesize benchmark lines
-        timeout-minutes: 6
-        run: |
-          BIN=/tmp/vox/build/examples/voxcpm_tts
-          REF=/tmp/ref.wav
-          curl -sSL --max-time 20 https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav -o $REF
-          python3 - "$BIN" "$REF" <<'PY2'
-          import subprocess,sys,time,wave,os,concurrent.futures as cf
-          binp,ref=sys.argv[1],sys.argv[2]
-          text='我刚才发来了短信他让我买这个防盗警报器和玄关辅助锁和外面的感应灯'
-          model=os.path.abspath('models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf')
+              except Exception: time.sleep(1)
+          ref=open('/tmp/ref.wav','rb').read() if os.path.exists('/tmp/ref.wav') else urllib.request.urlopen('https://raw.githubusercontent.com/PoAaaaaaaaaaaa/videokit/main/assets/voice/ref.wav').read()
+          open('/tmp/ref.wav','wb').write(ref)
+          # multipart register voice on both servers
+          def register(port):
+              boundary='----vkb'
+              body=b''
+              for name,val in [('text','我刚才发来了短信他让我买这个防盗警报器和玄关辅助锁和外面的感应灯')]:
+                  body+=f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode()
+              body+=f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="ref.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()+ref+b'\r\n'
+              body+=f'--{boundary}--\r\n'.encode()
+              req=urllib.request.Request(f'http://127.0.0.1:{port}/v1/voices?id=narrator',data=body,headers={'Content-Type':f'multipart/form-data; boundary={boundary}'})
+              t=time.time()
+              r=urllib.request.urlopen(req,timeout=120)
+              print('registered on',port,r.status,round(time.time()-t,2),r.read()[:200],flush=True)
+          register(18081); register(18082)
           lines=[
             '在电脑上点一下，沙发另一头的手机怎么跟着动了？今天拆开 scrcpy 看个明白。',
             '启动时，客户端把服务端推进临时目录，用 app_process 以 shell 身份运行。',
@@ -66,37 +65,24 @@ jobs:
             '手机里的 Controller 线程收到消息，交给系统隐藏接口注入，应用就收到触摸。',
             '再看鼠标的反向旅程：点一下，SDL 把它变成控制消息，顺控制 socket 到手机。',
           ]
-          def one(item,threads=4):
-            i,l=item
-            out=f'/tmp/out{i}.wav'
-            t=time.time()
-            p=subprocess.run([binp,'--model-path',model,'--prompt-audio',ref,'--prompt-text',text,'--text',l,'--output',out,'--backend','cpu','--threads',str(threads),'--inference-timesteps','10','--cfg-value','2.0'],capture_output=True,text=True,timeout=600)
-            dt=time.time()-t
-            dur=0
-            try:
-              with wave.open(out) as w: dur=w.getnframes()/w.getframerate()
-            except Exception: pass
-            if p.returncode!=0: print('err tail',p.stderr[-800:],p.stdout[-800:],flush=True)
-            return f'line {i}: rc={p.returncode} wall={dt:.2f}s audio={dur:.2f}s chars={len(l)} threads={threads}'
+          def synth(item):
+              i,l=item
+              port=18081 if i%2==1 else 18082
+              payload={'model':'voxcpm-1.5','input':l,'voice':'narrator','response_format':'wav','speed':1.25}
+              req=urllib.request.Request(f'http://127.0.0.1:{port}/v1/audio/speech',data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
+              t=time.time()
+              body=urllib.request.urlopen(req,timeout=300).read()
+              open(f'/tmp/srv_{i}.wav','wb').write(body)
+              return i,round(time.time()-t,2),len(body)
           t0=time.time()
-          print('serial-4thr '+one((0,lines[0]),4),flush=True)
           with cf.ThreadPoolExecutor(max_workers=2) as ex:
-            for res in ex.map(lambda it: one(it,2), list(enumerate(lines))[1:5]):
-              print('parallel2x2 '+res,flush=True)
-          print('total bench secs',round(time.time()-t0,1),flush=True)
+              for res in ex.map(synth,list(enumerate(lines))):
+                  print('srv result',res,flush=True)
+          print('total 6 lines on 2 servers secs:',round(time.time()-t0,1),flush=True)
           PY2
-      - name: Publish runtime and model to fixed Release tag
+          free -h
+      - name: Upload voxcpm-server binary to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        timeout-minutes: 5
         run: |
-          set -e
-          TAG=voxcpm-runtime-v1
-          gh release view $TAG --repo ${{ github.repository }} || gh release create $TAG --repo ${{ github.repository }} --title "VoxCPM 1.5 runtime" --notes "VoxCPM.cpp CPU binary + Q8_0 weights + SHA256" --latest=false
-          cp /tmp/vox/build/examples/voxcpm_tts models/voxcpm/
-          cd models/voxcpm
-          sha256sum voxcpm1.5-q8_0-audiovae-f16.gguf voxcpm_tts > SHA256SUMS
-          cat SHA256SUMS
-          cd -
-          gh release upload $TAG models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf models/voxcpm/voxcpm_tts models/voxcpm/SHA256SUMS --clobber --repo ${{ github.repository }}
-          gh release upload $TAG /tmp/out0.wav /tmp/out1.wav /tmp/out2.wav --clobber --repo ${{ github.repository }}
+          gh release upload voxcpm-runtime-v1 /tmp/voxbin/voxcpm-server --clobber --repo ${{ github.repository }}
