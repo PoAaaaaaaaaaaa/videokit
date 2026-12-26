@@ -17,7 +17,7 @@ jobs:
           mv VoxCPM.cpp-main vox
           mkdir -p vox/third_party/json/include/nlohmann
           curl -fL --connect-timeout 10 --max-time 60 -o vox/third_party/json/include/nlohmann/json.hpp https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp
-          which cmake g++ ffmpeg
+          cmake --version | head -1; g++ --version | head -1
           cmake -S vox -B vox/build -DCMAKE_BUILD_TYPE=Release -DVOXCPM_BUILD_BENCHMARK=OFF -DVOXCPM_BUILD_TESTS=OFF -DVOXCPM_ENABLE_OPUS=OFF -DVOXCPM_NATIVE=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=OFF
           cmake --build vox/build --target voxcpm_tts -j $(nproc)
           ldd vox/build/examples/voxcpm_tts
@@ -99,5 +99,4 @@ jobs:
           cat SHA256SUMS
           cd -
           gh release upload $TAG models/voxcpm/voxcpm1.5-q8_0-audiovae-f16.gguf models/voxcpm/voxcpm_tts models/voxcpm/SHA256SUMS --clobber --repo ${{ github.repository }}
-          ffmpeg -y -loglevel error -i /tmp/out0.wav -i /tmp/out1.wav -i /tmp/out2.wav -filter_complex "[0:a][1:a][2:a]concat=n=3:v=0:a=1" /tmp/sample.mp3
-          gh release upload $TAG /tmp/sample.mp3 --clobber --repo ${{ github.repository }}
+          gh release upload $TAG /tmp/out0.wav /tmp/out1.wav /tmp/out2.wav --clobber --repo ${{ github.repository }}
