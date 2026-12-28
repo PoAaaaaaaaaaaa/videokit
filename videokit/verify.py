@@ -27,18 +27,12 @@ def probe(path: Path) -> dict:
 
 
 def caption_visible(frame_path: Path, width: int, height: int) -> bool:
-    """Checks the caption band for bright pixels, i.e. the strip actually rendered."""
+    """Measure ink contrast in the reserved subtitle area on paper and dark frames."""
     with Image.open(frame_path) as image:
-        rgb = image.convert("RGB")
-        top = int(height * (0.72 if height > width else 0.74))
-        bottom = int(height * 0.94)
-        step = max(1, width // 200)
-        for y in range(top, bottom, max(2, height // 200)):
-            for x in range(0, width, step):
-                r, g, b = rgb.getpixel((x, y))
-                if r > 195 and g > 195 and b > 195:
-                    return True
-    return False
+        area=image.convert('L').crop((int(width*.075),int(height*.824),int(width*.925),int(height*.962)))
+        bins=area.histogram()
+        floor=max(8,int(area.width*area.height*.001))
+        return sum(bins[:110])>floor and sum(bins[175:])>floor
 
 
 def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 4) -> list[Path]:
@@ -48,7 +42,12 @@ def sample_frames(path: Path, timeline: Timeline, out_dir: Path, samples: int = 
     indexes = sorted({0, total // 3, (2 * total) // 3, total - 1})[:samples]
     for order, index in enumerate(indexes):
         scene = timeline.scenes[index]
-        moment = (scene.start + scene.end) / 2
+        if scene.captions:
+            mid = len(scene.captions) // 2
+            cap = scene.captions[mid]
+            moment = min(scene.end - 0.05, (cap.start + cap.end) / 2)
+        else:
+            moment = (scene.start + scene.end) / 2
         target = out_dir / f"sample_{order}.png"
         subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{moment:.2f}",
@@ -69,12 +68,19 @@ def photo_problems(path: Path, timeline: Timeline, work_dir: Path) -> list[str]:
     shipped, so it reads the real output rather than the intent.
     """
     problems: list[str] = []
-    photo_scenes = [scene for scene in timeline.scenes if scene.photo]
+    def window(scene):
+        candidates=[l for l in (scene.layers or []) if 'file' in l and l.get('opacity',1)>.5]
+        return max(candidates,key=lambda l:l['box'][2]*l['box'][3],default=None)
+    photo_scenes = [scene for scene in timeline.scenes if scene.photo or window(scene)]
     if not photo_scenes:
         return problems
     probes = photo_scenes[:2] if len(photo_scenes) > 1 else photo_scenes[:1]
     for scene in probes:
         moment = round((scene.start + scene.end) / 2, 2)
+        layer=window(scene)
+        if layer:
+            a,b=layer.get('time',[0,1]);t=(a+b)/2
+            moment=scene.start+(scene.end-scene.start)*t
         target = work_dir / f"photo_probe_{scene.id}.png"
         subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{moment:.2f}",
@@ -90,6 +96,10 @@ def photo_problems(path: Path, timeline: Timeline, work_dir: Path) -> list[str]:
             # Only the picture window matters: the caption slug and the masthead are
             # flat by design, and measuring them would hide a missing photo.
             box = (0, int(height * 0.10), width, int(height * 0.62))
+            if layer:
+                from .render.director import position
+                x,y=position(layer,t,width/1600,height/900)
+                box=(x,y,x+max(1,round(layer['box'][2]*width/1600)),y+max(1,round(layer['box'][3]*height/900)))
             stat = ImageStat.Stat(image.crop(box))
             if stat.stddev[0] < 6.0:
                 problems.append(f"{scene.id}: 照片画面几乎纯色，图片可能未载入")

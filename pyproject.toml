@@ -1,7 +1,7 @@
 [project]
 name = "videokit"
-version = "0.15.0"
-description = "Evidence-first, template-driven landscape knowledge video generator"
+version = "0.18.0"
+description = "Evidence-first, AI-directed landscape knowledge video generator"
 requires-python = ">=3.10"
 dependencies = [
   "pydantic>=2.6",

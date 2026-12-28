@@ -100,7 +100,8 @@ class PhotoLayer:
         zoom = self.zoom_from + (self.zoom_to - self.zoom_from) * e
         centre = (clamp(self.focus[0] + self.drift[0] * (e - 0.5), 0.0, 1.0),
                   clamp(self.focus[1] + self.drift[1] * (e - 0.5), 0.0, 1.0))
-        return self.source.resize(target or self.target, BICUBIC,
+        resample = getattr(self, "resample", None) or BICUBIC
+        return self.source.resize(target or self.target, resample,
                                   box=self._crop(zoom, centre))
 
     def still(self, size: tuple[int, int], zoom: float = 1.0,

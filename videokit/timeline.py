@@ -115,8 +115,8 @@ def build(board: Storyboard, audio: dict[str, tuple[str, float]], voice: str,
             id=scene.id, layout=scene.layout, start=round(cursor, 2),
             end=round(cursor + duration, 2), audio=path, background="",
             captions=captions, evidence_ids=scene.evidence_ids, keywords=scene.keywords,
-            on_screen=scene.on_screen,
-            photo=photo, photo_label=visual.label or "", photo_credit=credit,
+            on_screen=scene.on_screen, bg=scene.bg, layers=scene.layers, poster=scene.poster,
+            photo=photo, photo_clean=visual.clean, photo_label=visual.label or "", photo_credit=credit,
             photo_focus=[float(focus[0]), float(focus[1])],
             photo_motion=visual.motion or "zoom_in",
             transition=(scene.transition or ("dissolve" if photo else "cut")),
@@ -124,6 +124,7 @@ def build(board: Storyboard, audio: dict[str, tuple[str, float]], voice: str,
         cursor += duration
     total = round(cursor, 2)
     return Timeline(
+        template="director" if board.scenes[0].layers else "explain-v1",
         width=width, height=height, duration=total, voice=voice, scenes=scenes,
         aspects=aspects or ["16x9"], captions_srt="captions.srt",
     )

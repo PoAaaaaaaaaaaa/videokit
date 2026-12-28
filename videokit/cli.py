@@ -111,11 +111,11 @@ def _render(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="videokit", description="Evidence-first template short video CLI")
+    parser = argparse.ArgumentParser(prog="videokit", description="Evidence-first video compositor")
     sub = parser.add_subparsers(dest="command", required=True)
     make_parser = sub.add_parser("make", help="collect evidence and render one video")
     make_parser.add_argument("topic", nargs="?", default="")
-    make_parser.add_argument("--template", default="explain-v1", choices=["explain-v1"])
+    make_parser.add_argument("--template", default="director", choices=["director","explain-v1"])
     make_parser.add_argument("--duration", type=int, default=180, help="target seconds, minimum 180")
     make_parser.add_argument("--preview", action="store_true", help="half-size low-bitrate preview")
     make_parser.add_argument("--aspects", default="16x9", help="comma list: 16x9 (only 16:9 is produced)")

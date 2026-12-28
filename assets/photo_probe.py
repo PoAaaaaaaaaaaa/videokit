@@ -37,7 +37,7 @@ def _open(path: Path):
         return upright.convert("RGB")
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, preview: Path | None = None) -> dict:
     """Measures one image: size, format, aspect and how flat or sharp it is."""
     from PIL import ImageStat
 
@@ -72,7 +72,21 @@ def probe(path: Path) -> dict:
         # A near-uniform file is usually a placeholder, a tracker pixel or a failed crop.
         report["ok"] = False
         report["error"] = "image is almost flat; probably a placeholder, not a photograph"
+    if preview is not None:
+        report.update(preview=str(preview), preview_ok=False)
+        if report["ok"]:
+            try:
+                _save_preview(image, preview)
+                report["preview_ok"] = True
+            except Exception as exc:
+                report.update(ok=False, error=f"thumbnail failed: {exc}")
     return report
+
+
+def _save_preview(image, target: Path) -> None:
+    image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image.save(target, "JPEG", quality=86, optimize=True)
 
 
 def thumbnail(source: Path, target: Path) -> dict:
@@ -81,9 +95,7 @@ def thumbnail(source: Path, target: Path) -> dict:
         image = _open(source)
     except Exception as error:  # noqa: BLE001
         return {"ok": False, "error": f"cannot decode: {error}"}
-    image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    image.save(target, "JPEG", quality=86, optimize=True)
+    _save_preview(image, target)
     return {"ok": True, "path": str(target), "width": image.size[0], "height": image.size[1]}
 
 
@@ -109,6 +121,12 @@ def main(argv: list[str]) -> int:
     command = argv[1]
     if command == "batch" and 3 <= len(argv) <= 42:
         _emit({"images": [probe(Path(f)) for f in argv[2:]]})
+        return 0
+    if command == "prep" and len(argv) == 4:
+        _emit(probe(Path(argv[2]), Path(argv[3])))
+        return 0
+    if command == "prep_batch" and 4 <= len(argv) <= 62 and len(argv) % 2 == 0:
+        _emit({"results": [probe(Path(argv[i]), Path(argv[i + 1])) for i in range(2, len(argv), 2)]})
         return 0
     if command == "probe" and len(argv) >= 3:
         _emit(probe(Path(argv[2])))

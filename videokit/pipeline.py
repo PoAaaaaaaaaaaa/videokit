@@ -142,6 +142,83 @@ def _close_to_minimum(plan: Timeline, board,
     return plan, notes
 
 
+def _atempo_chain(factor: float) -> str:
+    parts: list[str] = []
+    r = float(factor)
+    while r > 2.0:
+        parts.append("atempo=2.0")
+        r /= 2.0
+    while r < 0.5:
+        parts.append("atempo=0.5")
+        r /= 0.5
+    parts.append(f"atempo={r:.5f}")
+    return ",".join(parts)
+
+
+def _pace_factor(durations: list[float], target: int) -> float:
+    """Solve for playback speed with the same per-scene holds as timeline.build."""
+    import math
+    if not durations or not all(math.isfinite(d) and d > 0 for d in durations):
+        return 1.0  # timeline.build reports the invalid scene
+    goal = max(MIN_DURATION + 0.75, min(600, target))
+
+    def projected(speed: float) -> float:
+        return sum(max(timeline_stage.MIN_SCENE, d / speed + timeline_stage.SCENE_HOLD)
+                   for d in durations)
+
+    if abs(projected(1.0) - goal) <= max(2.0, goal * 0.015):
+        return 1.0  # no extra generation loss for a cut already within a short tail
+    lo, hi = 0.75, 1.32
+    for _ in range(22):
+        mid = (lo + hi) / 2
+        if projected(mid) > goal:
+            lo = mid
+        else:
+            hi = mid
+    return round((lo + hi) / 2, 5)
+
+
+def _auto_pace_audio(board, audio: dict[str, tuple[str, float]], target: int,
+                     work_dir: Path) -> list[str]:
+    """Adjust all scenes at one pitch-preserving speed or keep all originals."""
+    import math
+    import subprocess
+    speed = _pace_factor([audio[s.id][1] for s in board.scenes], target)
+    if speed == 1.0:
+        return []
+    audio_dir = work_dir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+
+    def convert(scene):
+        src = work_dir / audio[scene.id][0]
+        if not src.is_file():
+            src = audio_dir / src.name
+        dst = audio_dir / f"{scene.id}_paced.mp3"
+        if not src.is_file() or src == dst:
+            raise ValueError(f"{scene.id}: invalid pacing input")
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+               "-filter:a", _atempo_chain(speed), "-ar", "44100", "-codec:a", "libmp3lame",
+               "-b:a", "192k", str(dst)]
+        subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+        dur = tts_provider.probe_duration(dst)
+        if not math.isfinite(dur) or dur <= 0:
+            raise ValueError(f"{scene.id}: invalid paced audio duration")
+        return scene.id, (str(dst.relative_to(work_dir)), dur)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            adjusted = dict(pool.map(convert, board.scenes))
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
+        note = f"auto-pace skipped, kept all original clips: {exc}"
+    else:
+        audio.update(adjusted)
+        total = sum(max(timeline_stage.MIN_SCENE, dur + timeline_stage.SCENE_HOLD)
+                    for _, dur in adjusted.values())
+        note = f"narration speed {speed:.3f}x, measured cut {total:.1f}s (target {target}s)"
+    print(f"[videokit] {note}", flush=True)
+    return [note]
+
+
 def _shift_captions(captions, start: float, length: float):
     """Re-spreads caption windows inside the new scene length, preserving order."""
     if not captions:
@@ -177,12 +254,17 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
         # Scene photos live beside the authored job, but rendering happens in the
         # output folder. Copy them across, or every photo scene would fall back to
         # type with a "photo not found" the writer cannot see until review.
-        source_photos = prepared_dir / "photo" if prepared_dir.is_dir() else None
+        source_photos = (prepared_dir if prepared_dir.is_dir() else prepared_dir.parent) / "photo"
         if source_photos is not None and source_photos.is_dir():
             target_photos = work_dir / "photo"
-            if target_photos.exists():
-                shutil.rmtree(target_photos)
-            shutil.copytree(source_photos, target_photos)
+            if prepared_board.scenes[0].layers:
+                target_photos.mkdir(exist_ok=True)
+                for name in {l['file'] for s in prepared_board.scenes for l in s.layers if 'file' in l}:
+                    shutil.copyfile(source_photos / Path(name).name, work_dir / name)
+            elif prepared_dir.is_dir():
+                if target_photos.exists():
+                    shutil.rmtree(target_photos)
+                shutil.copytree(source_photos, target_photos)
         snapshot.write_text(evidence.model_dump_json(indent=2), encoding="utf-8")
         timings["evidence"] = 0.0
     elif brief.fixture:
@@ -219,11 +301,16 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
             return JobResult(job_id=work_dir.name, status="needs_review", template=brief.template,
                              missing=[str(error)], timings=timings,
                              error="the script cannot reach a 3-minute cut")
+    brief.template='director' if board.scenes[0].layers else 'explain-v1'
+    if board.scenes[0].layers and brief.aspects!=['16x9']:
+        brief.aspects=['16x9']
     timings["storyboard"] = round(time.time() - stage_start, 2)
 
     stage_start = time.time()
     audio = _voice_audio(board, settings, work_dir)
+    pace_notes = _auto_pace_audio(board, audio, brief.duration, work_dir)
     timings["voice"] = round(time.time() - stage_start, 2)
+    timings["auto_pace_notes"] = float(len(pace_notes))
 
     stage_start = time.time()
     width, height = geometry(brief.aspects[0], brief.preview)
@@ -275,14 +362,21 @@ def make(brief: Brief, root: Path, settings: Settings) -> JobResult:
     # subject the cut actually shows beats a poster of type.
     cover_dir = work_dir / "covers"
     try:
-        from .render import cover as cover_stage
-        hook = board.scenes[0].on_screen if board.scenes else board.title
-        takeaway = board.scenes[-1].on_screen if board.scenes else ""
-        hero = _cover_hero(board, work_dir)
-        for aspect in ("16x9", "3x4"):
-            cover_stage.make_covers(board.title, hook, takeaway, cover_dir,
-                                    kicker=("知识速览 · " + board.title.split("：")[0] if len(board.title.split("：")[0]) <= 20 else "知识速览"), aspect=aspect,
-                                    hero=hero)
+        if board.scenes[0].layers:
+            from .render.director import pieces,frame
+            shot=next((s for s in board.scenes if s.poster is not None),board.scenes[0])
+            t=shot.poster if shot.poster is not None else .5
+            cover_dir.mkdir(exist_ok=True)
+            frame(pieces(shot.bg,shot.layers,work_dir,(1280,720)),t).save(cover_dir/'cover_16x9_director.png')
+        else:
+            from .render import cover as cover_stage
+            hook = board.scenes[0].on_screen if board.scenes else board.title
+            takeaway = board.scenes[-1].on_screen if board.scenes else ""
+            hero = _cover_hero(board, work_dir)
+            for aspect in ("16x9", "3x4"):
+                cover_stage.make_covers(board.title, hook, takeaway, cover_dir,
+                                        kicker=("知识速览 · " + board.title.split("：")[0] if len(board.title.split("：")[0]) <= 20 else "知识速览"), aspect=aspect,
+                                        hero=hero)
         timings["covers"] = 0.0
     except Exception as error:     # a cover must never fail the video
         timings["covers"] = -1.0

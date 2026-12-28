@@ -32,9 +32,9 @@ on:
         required: true
         default: "16x9"
       template:
-        description: "模板"
+        description: "分镜引擎（自由图层或兼容旧稿）"
         required: true
-        default: "explain-v1"
+        default: "director"
 
 permissions:
   contents: write

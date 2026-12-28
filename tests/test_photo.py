@@ -89,14 +89,14 @@ def test_prepared_rejects_a_photo_layout_without_photo_visual(tmp_path):
     assert "photo" in str(error.value)
 
 
-def test_prepared_rejects_a_photo_inside_a_typographic_scene(tmp_path):
+def test_prepared_rehomes_a_photo_on_a_typographic_layout(tmp_path):
+    """A model that attaches a photo but names `statement` gets a photo layout, not a retry."""
     photo = _photo(tmp_path / "plate.jpg")
     evidence = _evidence()
     scenes = _scenes(18, photo.name, layout="photo_full")
     scenes[1]["layout"] = "statement"
-    with pytest.raises(prepared.PreparedError) as error:
-        prepared.parse_scenes(scenes, evidence, base_dir=tmp_path)
-    assert "photo_full" in str(error.value) or "photo scenes" in str(error.value)
+    board = prepared.parse_scenes(scenes, evidence, base_dir=tmp_path)
+    assert board.scenes[1].layout in prepared.PHOTO_LAYOUTS
 
 
 # ------------------------------------------------------------------ crops

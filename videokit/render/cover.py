@@ -394,6 +394,55 @@ STYLES = {"statement": _statement, "question": _question, "contrast": _contrast,
           "photo": _photo_cover}
 
 
+def _wide_art(style, width, height, title, subline, hero):
+    from .grid import Grid
+    from .layouts import (ACCENT, CREAM, INK, INK_SOFT, MIST, NIGHT, OCHRE, PAPER, RULE, RULE_DARK, SEA,
+                          block, _accent_bar, _rule)
+    from .photo import PhotoLayer, load_source, horizontal_mask, vertical_mask
+    grid = Grid.of(width, height)
+    u = grid.unit
+    if style == 'photo':
+        src = load_source(hero)
+        image = PhotoLayer(src, (width, height)).still((width, height))
+        # Dark falloff on the left third for the title, and at the bottom for context.
+        shade = Image.new('RGBA', (width, height), (10, 18, 26, 255))
+        mask = horizontal_mask(width, height, .08, .66, 224, 0, gamma=1.2)
+        shade.putalpha(mask)
+        image = Image.alpha_composite(image.convert('RGBA'), shade).convert('RGB')
+        d = ImageDraw.Draw(image)
+        from .photo import vertical_mask as _vm
+        scrim = Image.new('RGBA', (width, height), (10, 18, 26, 255))
+        scrim.putalpha(_vm(width, height, .70, .98, 0, 150))
+        image = Image.alpha_composite(image.convert('RGBA'), scrim).convert('RGB')
+        d = ImageDraw.Draw(image)
+        _accent_bar(d, grid, .068, .118, .056, OCHRE)
+        block(d, grid, title, (.068, .175, .50, .48), .122, CREAM, family='serif', rows=3, leading=1.2)
+        if subline and subline != title:
+            block(d, grid, subline, (.068, .70, .56, .14), .037, (232, 236, 236), family='sans',
+                  weight='regular', rows=2)
+    elif style == 'statement':
+        image = Image.new('RGB', (width, height), NIGHT)
+        d = ImageDraw.Draw(image)
+        _rule(d, grid, .068, .09, .932, .09, RULE_DARK, thick=.0015)
+        _accent_bar(d, grid, .068, .15, .068, OCHRE)
+        block(d, grid, title, (.068, .20, .80, .46), .128, CREAM, family='serif', rows=3, leading=1.2)
+        if subline and subline != title:
+            block(d, grid, subline, (.068, .70, .78, .13), .038, MIST, family='sans', weight='regular', rows=2)
+    else:
+        night = style == 'question'
+        image = Image.new('RGB', (width, height), SEA if night else PAPER)
+        d = ImageDraw.Draw(image)
+        ink = CREAM if night else INK
+        accent = OCHRE if night else ACCENT
+        _accent_bar(d, grid, .068, .13, .064, accent)
+        block(d, grid, title, (.068, .18, .84, .40), .118, ink, family='serif', rows=3, leading=1.2)
+        _rule(d, grid, .068, .635, .932, .635, RULE_DARK if night else RULE, thick=.0016)
+        if subline and subline != title:
+            block(d, grid, subline, (.068, .665, .84, .15), .046, MIST if night else INK_SOFT,
+                  family='serif', weight='regular', rows=2)
+    return image
+
+
 def make_covers(title: str, headline: str, subline: str, out_dir: Path, *,
                 kicker: str = "知识速览", aspect: str = "16x9",
                 hero: Path | None = None,
@@ -416,7 +465,9 @@ def make_covers(title: str, headline: str, subline: str, out_dir: Path, *,
             continue
         if style == "photo" and hero is None:
             continue
-        if style == "photo":
+        if aspect == "16x9":
+            image = _wide_art(style,width,height,headline or title,subline,hero)
+        elif style == "photo":
             image = _photo_cover(width, height, kicker, headline or title, subline, True, hero)
         else:
             image = painter(width, height, kicker, headline or title, subline, dark=style != "contrast")

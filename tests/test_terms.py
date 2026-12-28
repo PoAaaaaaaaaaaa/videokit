@@ -44,11 +44,13 @@ def test_audit_reports_a_translated_name_by_scene():
     assert all("第 2 幕" not in item for item in problems)
 
 
-def test_a_spoken_name_must_appear_on_screen():
+def test_a_spoken_name_suggests_but_does_not_block_on_screen():
+    """Subtitles already show the spoken term verbatim; forcing it into the headline reads badly."""
     rows = [{"voiceover": "NVIDIA 的做法不同。", "on_screen": "厂商的做法不同",
              "keywords": ["策略"]}]
     _locked, problems = terms.audit_board(rows)
-    assert any("NVIDIA" in item for item in problems)
+    assert problems == []
+    assert any("NVIDIA" in item for item in terms.latin_headline_hints(rows))
 
 
 def test_a_name_on_screen_satisfies_the_rule():

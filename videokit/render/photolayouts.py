@@ -1,356 +1,26 @@
-"""Photographic compositions: a real image on the same grid as the type.
-
-Three ways a photo earns its place in a knowledge cut:
-
-* **photo_full** — the image fills the frame and the headline sits in a scrim at
-  the lower left. Used when the picture *is* the subject: a chip, a machine, a
-  place, a person.
-* **photo_split** — the photo takes the left column, the reading column gets the
-  paper ground, the headline and numbered keywords. Used for naming and detail.
-* **photo_plate** — the photo is framed like a magazine plate on the paper ground,
-  headline beside it. Used for evidence, comparison and recap.
-
-Every composition returns a `PhotoComposition`: where the moving photo goes, what
-static ground sits under it, and one RGBA overlay with scrims, type, rules and the
-credit line. The renderer resizes the photo per frame and pastes the cached overlay
-over it, so motion costs one resize and one alpha paste — no re-layout per frame.
-
-A credit line is mandatory design, not decoration: a sourced image says where it
-came from in small type, the way a magazine caption does.
-"""
+"""Documentary photographs, asymmetric spreads and uncropped original plates."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from . import layouts
-from .grid import Grid, rule
-from .palette import ACCENT, DEEP, HAIRLINE, INK, MIST, MUTED, NIGHT, PAPER, WASH
+from .grid import Grid
+from .layouts import ACCENT, CREAM, INK, INK_SOFT, MIST, OCHRE, PAPER, SEA, WHITE, block, _accent_bar, _rule
 from .photo import PhotoLayer, horizontal_mask, load_source, vertical_mask
-
-SCRIM = (7, 11, 20)
 
 
 @dataclass
 class PhotoComposition:
     """Everything a photo scene needs except the moving crop itself."""
 
-    base: Image.Image | None            # RGB frame under the photo, or None for full bleed
-    overlay: Image.Image                # RGBA frame drawn over the photo
-    target: tuple[int, int, int, int]   # x, y, width, height of the photo window
+    base: Image.Image | None
+    overlay: Image.Image
+    target: tuple[int, int, int, int]
     layer: PhotoLayer
-
-
-def _font(size: int, weight: str = "regular"):
-    return layouts._font(size, weight)
-
-
-def _pill_top(grid: Grid) -> int:
-    """Top edge of the caption pill, measured rather than guessed.
-
-    The band is anchored to the caption row and grows upward by up to two lines;
-    anything that must not be covered (a headline, a credit) is placed above this.
-    """
-    return grid.caption_top - int(round(grid.unit * 0.118))
-
-
-def _clip(text: str, limit: int) -> str:
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _credit(scene, limit: int = 46) -> str:
-    """The small line under or beside a photo: source and author, never a long URL."""
-    parts = [part.strip() for part in (scene.photo_credit or "").split("·") if part.strip()]
-    raw = " · ".join(dict.fromkeys(parts))
-    if not raw:
-        return ""
-    cleaned = raw.replace("https://", "").replace("http://", "").replace("www.", "")
-    return _clip(cleaned, limit)
-
-
-def _masthead(draw: ImageDraw.ImageDraw, grid: Grid, index: int, total: int, *, dark: bool,
-              x0: int | None = None, x1: int | None = None) -> None:
-    """Mark, series name and counter on the grid. Same rhythm as the typographic chrome."""
-    left = grid.margin if x0 is None else x0
-    right = (grid.width - grid.margin) if x1 is None else x1
-    ink = PAPER if dark else INK
-    quiet = (206, 214, 228) if dark else MUTED
-    face = _font(max(grid.scale.micro, 13), "bold")
-    counter = _font(max(grid.scale.micro, 13), "regular")
-    y = int(round(grid.unit * 0.058))
-    mark = max(8, int(round(grid.unit * 0.011)))
-    draw.rectangle([left, y + face.size // 3, left + mark, y + face.size // 3 + mark], fill=ACCENT)
-    layouts.draw_text(draw, face, left + mark + grid.gap(0.7), y, "知识速览", ink)
-    label = f"{index:02d} / {total:02d}"
-    layouts.draw_text(draw, counter, right - int(counter.size * 3.0), y, label, quiet)
-    draw.line([(left, grid.rule_y), (right, grid.rule_y)],
-              fill=(255, 255, 255, 90) if dark else HAIRLINE,
-              width=max(1, int(grid.unit * 0.0018)))
-
-
-def _scrim_full(width: int, height: int) -> Image.Image:
-    """Dark shade at the top for the masthead and a deep one at the foot for the headline."""
-    layer = Image.new("RGBA", (width, height), (*SCRIM, 0))
-    top = vertical_mask(width, height, 0.0, 0.20, 168, 0, gamma=1.3)
-    bottom = vertical_mask(width, height, 0.34, 0.88, 0, 244, gamma=1.6)
-    layer.paste((*SCRIM, 255), (0, 0), top)
-    layer.paste((*SCRIM, 255), (0, 0), bottom)
-    return layer
-
-
-def _scene_credit(scene) -> str:
-    return _credit(scene)
-
-
-def _eyebrow_for(scene) -> str:
-    label = str(getattr(scene, "photo_label", "") or "").strip()
-    if label:
-        return _clip(label, 26)
-    keywords = list(getattr(scene, "keywords", None) or [])
-    return _clip(keywords[0], 26) if keywords else "实拍"
-
-
-def photo_full(grid: Grid, scene, *, index: int, total: int, photo: Image.Image,
-               sources: str = "") -> PhotoComposition:
-    """Full-bleed photo with the headline set into the lower scrim."""
-    width, height = grid.width, grid.height
-    overlay = _scrim_full(width, height)
-    draw = ImageDraw.Draw(overlay, "RGBA")
-    _masthead(draw, grid, index, total, dark=True)
-
-    ink = (255, 255, 255, 255)
-    soft = (226, 232, 242, 232)
-    body_span = grid.body_bottom - grid.body_top
-
-    label = _eyebrow_for(scene)
-    label_face, label_lines, label_lead = layouts.fit(
-        label, grid, int(grid.content_width * 0.70), grid.scale.micro * 1.5,
-        max(grid.scale.micro, 15), 13, weight="bold", max_lines=1, leading=1.25
-    )
-    head_width = int(grid.content_width * (0.90 if not grid.portrait else 0.94))
-    start = int(grid.scale.display * (2.05 if not grid.portrait else 1.9))
-    font, lines, lead = layouts.fit(scene.on_screen, grid, head_width, int(body_span * 0.44),
-                                    start, max(grid.scale.lead, 42), weight="bold",
-                                    max_lines=2, leading=1.18)
-
-    chips = [word for word in (scene.keywords or []) if word][:3]
-    chip_face = _font(grid.scale.body)
-    chip_lead = int(chip_face.size * 1.35)
-
-    gap_a = grid.gap(1.4)
-    gap_b = grid.gap(1.2)
-    rule_h = max(3, int(grid.unit * 0.006))
-    block = (label_lead + gap_a + layouts.lines_height(lines, lead) + gap_b + rule_h)
-    if chips:
-        block += gap_b + chip_lead
-    bottom = min(grid.body_bottom, _pill_top(grid) - grid.gap(1.2))
-    y = bottom - block
-
-    layouts.draw_lines(draw, label_face, label_lines, grid.margin, y, ACCENT, label_lead)
-    y += label_lead + gap_a
-    y = layouts.draw_lines(draw, font, lines, grid.margin, y, ink, lead)
-    y += gap_b
-    draw.rectangle([grid.margin, y, grid.margin + int(grid.unit * 0.095), y + rule_h], fill=ACCENT)
-    y += rule_h + gap_b
-    if chips:
-        text = "   ·   ".join(chips)
-        layouts.draw_text(draw, chip_face, grid.margin, y + int(chip_face.size * 0.15), text, soft)
-
-    credit = _scene_credit(scene)
-    if credit:
-        # Under the counter, right aligned: a magazine photo credit. At the foot it
-        # would sit in the subtitle's space, which reads as a collision.
-        cface = _font(max(grid.scale.micro, 12))
-        cw = int(draw.textlength(credit, font=cface))
-        layouts.draw_text(draw, cface, width - grid.margin - cw,
-                          grid.rule_y + grid.gap(1.6), credit, (226, 232, 242, 205))
-
-    target = (0, 0, width, height)
-    layer = PhotoLayer(photo, (width, height), focus=_focus(scene), **_motion(scene.photo_motion))
-    return PhotoComposition(base=None, overlay=overlay, target=target, layer=layer)
-
-
-def photo_split(grid: Grid, scene, *, index: int, total: int, photo: Image.Image,
-                sources: str = "") -> PhotoComposition:
-    """Photo column on the left, paper reading column on the right (stacked in portrait)."""
-    width, height = grid.width, grid.height
-    base = Image.new("RGB", (width, height), PAPER)
-    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay, "RGBA")
-
-    if grid.portrait:
-        photo_rect = (0, 0, width, int(height * 0.46))
-        panel_x = grid.margin
-        panel_w = grid.content_width
-        top = photo_rect[3] + grid.gap(3.0)
-        col_bottom = grid.body_bottom
-    else:
-        panel_edge = int(width * 0.545)
-        photo_rect = (0, 0, panel_edge, height)
-        panel_x = panel_edge + int(grid.unit * 0.072)
-        panel_w = width - grid.margin - panel_x
-        top = grid.body_top + int(grid.unit * 0.012)
-        col_bottom = grid.body_bottom
-
-    # Seam: an accent strip reads as a designed edge, not an accident.
-    if grid.portrait:
-        draw.rectangle([0, photo_rect[3] - 5, width, photo_rect[3]], fill=ACCENT)
-    else:
-        draw.rectangle([photo_rect[2] - 5, 0, photo_rect[2], height], fill=ACCENT)
-
-    # Masthead lives in the reading column, where the ink is dark on paper.
-    _masthead(draw, grid, index, total, dark=False, x0=panel_x, x1=width - grid.margin)
-
-    y = top
-    label = _eyebrow_for(scene)
-    label_face, label_lines, label_lead = layouts.fit(
-        label, grid, panel_w, grid.scale.micro * 1.6, max(grid.scale.micro, 15), 13,
-        weight="bold", max_lines=1, leading=1.25
-    )
-    layouts.draw_lines(draw, label_face, label_lines, panel_x, y, ACCENT, label_lead)
-    y += label_lead + grid.gap(1.6)
-
-    words = [word for word in (scene.keywords or []) if word][:4]
-    item_face = _font(int(grid.scale.body * 1.02))
-    item_lead = int(item_face.size * 1.42)
-    row_gap = grid.gap(0.7)
-    rows_h = len(words) * item_lead + max(0, len(words) - 1) * row_gap if words else 0
-
-    credit = _scene_credit(scene)
-    cface = _font(max(grid.scale.micro, 13))
-    credit_lead = int(cface.size * 1.4)
-    credit_lines = layouts.wrap(credit, cface, panel_w) if credit else []
-    credit_lines = credit_lines[:2]
-    credit_h = len(credit_lines) * credit_lead if credit_lines else 0
-
-    reserve = credit_h + (grid.gap(1.4) if credit_lines else 0)
-    head_floor = max(grid.scale.lead, 38)
-    head_start = int(grid.scale.display * (1.28 if not grid.portrait else 1.45))
-    head_budget = max(120, col_bottom - y - reserve - rows_h - grid.gap(2.2) - grid.gap(1.6) - 8)
-    font, lines, lead = layouts.fit(scene.on_screen, grid, panel_w, head_budget, head_start,
-                                    head_floor, weight="bold", max_lines=3, leading=1.20)
-    y = layouts.draw_lines(draw, font, lines, panel_x, y, INK, lead)
-    y += grid.gap(1.5)
-    draw.rectangle([panel_x, y, panel_x + int(grid.unit * 0.085), y + max(3, int(grid.unit * 0.006))],
-                   fill=ACCENT)
-    y += max(3, int(grid.unit * 0.006)) + grid.gap(1.9)
-
-    if words:
-        number = _font(max(14, int(item_face.size * 0.62)), "bold")
-        for position, word in enumerate(words):
-            colour = ACCENT if position == 0 else MUTED
-            layouts.draw_text(draw, number, panel_x, y + int(item_face.size * 0.16),
-                              f"{position + 1:02d}", colour)
-            layouts.draw_text(draw, item_face, panel_x + int(grid.unit * 0.062), y, word, INK)
-            y += item_lead + row_gap
-
-    if credit_lines:
-        # Inside the bottom-left corner of the photo, above the subtitle row: the
-        # credit belongs to the picture, and the middle of the frame is the pill's.
-        cy = _pill_top(grid) - len(credit_lines) * credit_lead - grid.gap(0.8)
-        if cy > photo_rect[3] * 0.62:
-            for offset, line in enumerate(credit_lines):
-                layouts.draw_text(draw, cface, grid.margin, cy + offset * credit_lead, line,
-                                  (232, 236, 244, 214))
-
-    # A quiet shade at the foot of the photo keeps its caption tag readable.
-    foot = vertical_mask(photo_rect[2], photo_rect[3], 0.74, 1.0, 0, 150, gamma=1.4)
-    shade = Image.new("RGBA", (photo_rect[2], photo_rect[3]), (*SCRIM, 0))
-    shade.putalpha(foot)
-    overlay.alpha_composite(shade, (photo_rect[0], photo_rect[1]))
-
-    # The photo's own tag on the picture, so the image is named where it sits. A clip
-    # that overlaps the caption row is skipped rather than drawn into the matte.
-    exif_label = _clip(str(getattr(scene, "photo_label", "") or label), 30)
-    tag_face = _font(max(grid.scale.micro, 15), "bold")
-    tag_y = photo_rect[3] - int(tag_face.size * 1.9)
-    if tag_y + tag_face.size < grid.caption_top - 2:
-        layouts.draw_text(draw, tag_face, grid.margin, tag_y, exif_label, (255, 255, 255, 240))
-
-    layer = PhotoLayer(photo, (photo_rect[2], photo_rect[3]), focus=_focus(scene),
-                       **_motion(scene.photo_motion))
-    return PhotoComposition(base=base, overlay=overlay, target=photo_rect, layer=layer)
-
-
-def photo_plate(grid: Grid, scene, *, index: int, total: int, photo: Image.Image,
-                sources: str = "") -> PhotoComposition:
-    """A framed plate on paper with the headline beside it, like a magazine spread."""
-    width, height = grid.width, grid.height
-    base = layouts.ground(grid, dark=False, mark=False).convert("RGB")
-    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay, "RGBA")
-    _masthead(draw, grid, index, total, dark=False)
-
-    body_top = grid.body_top + int(grid.unit * 0.012)
-    body_bottom = grid.body_bottom
-    caption = _scene_credit(scene)
-    cface = _font(max(grid.scale.micro, 13))
-    caption_lead = int(cface.size * 1.4)
-
-    if grid.portrait:
-        frame_rect = (grid.margin, body_top, grid.content_width, int(height * 0.36))
-        text_x = grid.margin
-        text_w = grid.content_width
-        text_top = frame_rect[1] + frame_rect[3] + grid.gap(2.2)
-        text_bottom = body_bottom
-    else:
-        text_w = int(grid.content_width * 0.405)
-        text_x = grid.margin
-        frame_x = grid.margin + text_w + int(grid.unit * 0.060)
-        frame_w = width - grid.margin - frame_x
-        frame_rect = (frame_x, body_top, frame_w, int((body_bottom - body_top) * 0.86))
-        text_top = body_top
-        text_bottom = body_bottom
-
-    # Photo plate with one hairline tab above it and a caption line under it.
-    x, y, fw, fh = frame_rect
-    draw.rectangle([x, y - grid.gap(1.0), x + int(grid.unit * 0.060), y - grid.gap(1.0) + 3], fill=ACCENT)
-    label = _eyebrow_for(scene)
-    label_face = _font(max(grid.scale.micro, 14), "bold")
-    label_clipped = _clip(label, 34)
-    layouts.draw_text(draw, label_face, x, y + fh + grid.gap(1.0), label_clipped, INK)
-    if caption:
-        cw = int(draw.textlength(caption, font=cface))
-        layouts.draw_text(draw, cface, x + fw - cw, y + fh + grid.gap(1.05), caption, MUTED)
-
-    ty = text_top
-    kicker = _font(max(grid.scale.micro, 14), "bold")
-    layouts.draw_text(draw, kicker, text_x, ty, "PLATE", ACCENT)
-    ty += int(kicker.size * 1.55) + grid.gap(1.2)
-
-    words = [word for word in (scene.keywords or []) if word][:4]
-    chip_face = _font(int(grid.scale.body * 0.94))
-    chip_rows_h = 0
-    if words:
-        chip_rows_h = int(chip_face.size * 1.9) + grid.gap(1.1)
-
-    head_floor = max(grid.scale.lead, 36)
-    head_start = int(grid.scale.display * (1.55 if not grid.portrait else 1.9))
-    head_budget = max(110, text_bottom - ty - chip_rows_h - grid.gap(1.6) - 10)
-    font, lines, lead = layouts.fit(scene.on_screen, grid, text_w, head_budget, head_start,
-                                    head_floor, weight="bold", max_lines=4, leading=1.18)
-    ty = layouts.draw_lines(draw, font, lines, text_x, ty, INK, lead)
-    ty += grid.gap(1.4)
-    draw.rectangle([text_x, ty, text_x + int(grid.unit * 0.085), ty + max(3, int(grid.unit * 0.006))],
-                   fill=ACCENT)
-    ty += max(3, int(grid.unit * 0.006)) + grid.gap(1.6)
-
-    if words:
-        cursor = text_x
-        for position, word in enumerate(words):
-            colour = INK if position == 0 else MUTED
-            layouts.draw_text(draw, chip_face, cursor, ty, word, colour)
-            cursor += int(draw.textlength(word, font=chip_face))
-            if position < len(words) - 1:
-                dot = " · "
-                layouts.draw_text(draw, chip_face, cursor, ty, dot, ACCENT)
-                cursor += int(draw.textlength(dot, font=chip_face))
-
-    layer = PhotoLayer(photo, (fw, fh), focus=_focus(scene), **_motion(scene.photo_motion))
-    return PhotoComposition(base=base, overlay=overlay, target=frame_rect, layer=layer)
+    shade: Image.Image | None = None  # static bottom scrim baked over moving photo
 
 
 def _focus(scene) -> tuple[float, float]:
@@ -362,35 +32,140 @@ def _focus(scene) -> tuple[float, float]:
 
 
 def _motion(name: str | None) -> dict:
-    """Motion presets. Pans need a slightly larger crop so the camera has room to travel."""
+    """Gentle, cinematic motion presets — small amplitude so subjects never swim."""
     motion = str(name or "zoom_in")
     if motion == "zoom_out":
-        return {"zoom_from": 1.105, "zoom_to": 1.045, "drift": (0.0, 0.0)}
+        return {"zoom_from": 1.085, "zoom_to": 1.03, "drift": (0.0, 0.0)}
     if motion == "pan_left":
-        return {"zoom_from": 1.12, "zoom_to": 1.12, "drift": (-0.075, 0.0)}
+        return {"zoom_from": 1.09, "zoom_to": 1.09, "drift": (-0.05, 0.0)}
     if motion == "pan_right":
-        return {"zoom_from": 1.12, "zoom_to": 1.12, "drift": (0.075, 0.0)}
+        return {"zoom_from": 1.09, "zoom_to": 1.09, "drift": (0.05, 0.0)}
     if motion == "pan_up":
-        return {"zoom_from": 1.12, "zoom_to": 1.12, "drift": (0.0, -0.06)}
+        return {"zoom_from": 1.09, "zoom_to": 1.09, "drift": (0.0, -0.04)}
     if motion == "pan_down":
-        return {"zoom_from": 1.12, "zoom_to": 1.12, "drift": (0.0, 0.06)}
+        return {"zoom_from": 1.09, "zoom_to": 1.09, "drift": (0.0, 0.04)}
     if motion == "still":
-        return {"zoom_from": 1.03, "zoom_to": 1.03, "drift": (0.0, 0.0)}
-    return {"zoom_from": 1.045, "zoom_to": 1.105, "drift": (0.0, 0.0)}
+        return {"zoom_from": 1.0, "zoom_to": 1.0, "drift": (0.0, 0.0)}
+    return {"zoom_from": 1.025, "zoom_to": 1.085, "drift": (0.0, 0.0)}
 
 
-PHOTO_LAYOUTS = {
-    "photo_full": photo_full,
-    "photo_split": photo_split,
-    "photo_plate": photo_plate,
-}
+def _soft_shadow(base: Image.Image, box: tuple[int, int, int, int]) -> None:
+    x, y, w, h = box
+    pad = max(10, round(min(base.size) * .018))
+    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rectangle((x + pad // 2, y + pad // 2, x + w + pad // 2, y + h + pad // 2), fill=(18, 26, 32, 68))
+    layer = layer.filter(ImageFilter.GaussianBlur(pad * .55))
+    base.paste(layer, (0, 0), layer)
 
 
-def build(name: str, grid: Grid, scene, *, index: int, total: int, photo_path: Path,
-          sources: str = "") -> PhotoComposition:
-    """Loads the photo and paints every static layer of one photographic scene."""
-    painter = PHOTO_LAYOUTS.get(name)
-    if painter is None:
-        raise KeyError(f"unknown photo layout: {name}")
-    source = load_source(Path(photo_path))
-    return painter(grid, scene, index=index, total=total, photo=source, sources=sources)
+def build(name: str, grid: Grid, scene, *, index: int, total: int,
+          photo_path: Path, sources: str = "") -> PhotoComposition:
+    src = load_source(Path(photo_path))
+    w, h = grid.width, grid.height
+    focus = _focus(scene)
+    motion = _motion(getattr(scene, "photo_motion", "zoom_in"))
+    clean = bool(getattr(scene, "photo_clean", False))
+    title = "" if clean and name in ("photo_full", "photo_split", "photo_plate") else scene.on_screen
+    credit = getattr(scene, "photo_credit", "") or ""
+    label = getattr(scene, "photo_label", "") or ""
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    base = None
+
+    # One consistent subtitle treatment: a quiet dark falloff along the bottom edge,
+    # always UNDER text and credits, never painted over them.
+    bottom_scrim = Image.new("RGBA", (w, h), (10, 17, 24, 255))
+    bottom_scrim.putalpha(vertical_mask(w, h, .74, .90, 0, 158, gamma=1.25))
+
+    if name == "photo_plate":
+        base = Image.new("RGB", (w, h), PAPER)
+        # Landscape screenshots get a wide stage; tall/square images sit left with text on right.
+        src_aspect = src.width / max(1, src.height)
+        if src_aspect >= 1.32:
+            box_x, box_y, box_w, box_h = .042, .085, .665, .635
+            tx, tw = .725, .242
+            text_align = "left"
+        else:
+            box_x, box_y, box_w, box_h = .048, .075, .565, .665
+            tx, tw = .652, .300
+            text_align = "left"
+        fitted = ImageOps.contain(src, (round(box_w * w), round(box_h * h)), Image.Resampling.LANCZOS)
+        px = round(box_x * w + (box_w * w - fitted.width) / 2)
+        py = round(box_y * h + (box_h * h - fitted.height) / 2)
+        target = (px, py, fitted.width, fitted.height)
+        _soft_shadow(base, target)
+        # Soft blurred echo of the photograph behind it is avoided: clean paper only.
+        motion = _motion("still")
+        d = ImageDraw.Draw(overlay)
+        _accent_bar(d, grid, tx, .155, .045, ACCENT)
+        block(d, grid, title, (tx, .205, tw, .23 if src_aspect >= 1.32 else .25), .066 if src_aspect >= 1.32 else .074,
+              INK, family="serif", rows=3, align=text_align, leading=1.24)
+        if label and label != title:
+            block(d, grid, label, (tx, .46 if src_aspect >= 1.32 else .49, tw, .12), .028,
+                  INK_SOFT, family="sans", weight="regular", rows=3, align=text_align)
+        if credit:
+            _rule(d, grid, tx, .635 if src_aspect >= 1.32 else .68, tx + .06, .635 if src_aspect >= 1.32 else .68, '#c9c0b0')
+            block(d, grid, credit, (tx, (.635 if src_aspect >= 1.32 else .67), tw, .08), .023,
+                  INK_SOFT, family="sans", weight="regular", rows=2, align=text_align)
+
+    elif name == "photo_split":
+        # Magazine spread: full-height photograph on the left, warm paper column on the right.
+        base = Image.new("RGB", (w, h), PAPER)
+        target = (0, 0, round(w * .545), h)
+        overlay = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(overlay)
+        # Vermilion hairline at the seam, plus a clean rule under the headline.
+        d.rectangle((target[2], 0, target[2] + max(2, round(grid.unit * .003)), h), fill=ACCENT)
+        if label and label != title:
+            block(d, grid, label, (.592, .155, .355, .085), .030, ACCENT, family="sans", weight="bold", rows=2)
+        # Gentle dark gradient at bottom-left over the photo edge so subtitles spanning
+        # the seam stay crisp against the dark outline without a heavy band.
+        scrim = Image.new('RGBA', (w, h), (8, 14, 20, 0))
+        sm = vertical_mask(w, h, .80, .96, 0, 120, gamma=1.2)
+        sm_r = Image.new('L', (w, h), 0)
+        # Only apply over the photo column (left of seam).
+        sm_r.paste(sm.crop((0, 0, target[2], h)), (0, 0))
+        scrim.putalpha(sm_r)
+        overlay = Image.alpha_composite(scrim, overlay)
+        d = ImageDraw.Draw(overlay)
+        block(d, grid, title, (.592, .255, .355, .30), .076, INK, family="serif", rows=3, leading=1.24)
+        _rule(d, grid, .592, .595, .662, .595, '#c4bbae', thick=.002)
+        if credit:
+            block(d, grid, credit, (.592, .615, .355, .075), .022, INK_SOFT, family="sans",
+                  weight="regular", rows=2)
+
+    else:
+        # photo_full (and photo cover): the photograph is the hero; type stays out of its way.
+        target = (0, 0, w, h)
+        # Put type on the emptier horizontal side and vertically away from the focus point.
+        right = focus[0] < .45
+        low_focus = focus[1] > .56
+        x = .575 if right else .068
+        align = "right" if right else "left"
+        mask = horizontal_mask(w, h, 0.0, .64, 228 if title else 0, 0, gamma=1.3)
+        if right:
+            mask = ImageOps.mirror(mask)
+        side = Image.new("RGBA", (w, h), (7, 14, 21, 255))
+        side.putalpha(mask)
+        overlay = Image.alpha_composite(side, bottom_scrim)
+        d = ImageDraw.Draw(overlay)
+        if title:
+            ty = .14 if low_focus else .28
+            th = .31
+            # A short accent bar anchors the headline like a documentary caption block.
+            bx = x if align == "left" else x + .365 - .044
+            d.rectangle((round(bx * w), round((ty - .04) * h), round((bx + .044) * w), round((ty - .04) * h + grid.unit * .007)), fill=OCHRE)
+            block(d, grid, title, (x, ty, .365, th), .076, CREAM, family="serif", rows=3,
+                  align=align, leading=1.24, stroke=1)
+        if credit:
+            block(d, grid, credit, (.068, .712, .52, .045), .021, (236, 239, 240), family="sans",
+                  weight="regular", rows=1)
+
+    # Thin hairline around fitted plates so white screenshots never dissolve into paper.
+    if name == "photo_plate":
+        d = ImageDraw.Draw(overlay)
+        d.rectangle((target[0] - 1, target[1] - 1, target[0] + target[2], target[1] + target[3]),
+                    outline="#c8c0b2", width=max(1, round(grid.unit * .0013)))
+
+    layer = PhotoLayer(src, target[2:], focus, **motion)
+    return PhotoComposition(base, overlay, target, layer)

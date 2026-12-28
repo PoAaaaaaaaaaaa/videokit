@@ -1,13 +1,9 @@
-"""Locates CJK-capable faces without hardcoding a single platform path.
+"""Locates CJK sans and serif faces without hardcoding a single platform path.
 
-Two details matter for how a frame looks:
-
-* **Weight.** Headlines need a real bold face. When the distribution ships the bold
-  sibling of the regular file (GitHub's `fonts-noto-cjk` does), it is used as-is;
-  otherwise everything falls back to the regular face.
-* **Region.** A `.ttc` packs several regional cuts and index 0 is the Japanese one.
-  Its glyph shapes differ from Simplified Chinese for a handful of everyday
-  characters, so the Simplified Chinese face is selected by name.
+Headlines and numerals prefer a real Song/Ming serif face (Noto Serif CJK SC) for a
+printed magazine feel; captions and dense labels use Noto Sans CJK SC. When a
+distribution ships only Sans (minimal containers), every display call falls back
+to Sans Bold cleanly instead of raising or drawing tofu.
 """
 from __future__ import annotations
 
@@ -25,7 +21,30 @@ CANDIDATES = [
     "/sdcard/OperitDev/fonts/NotoSansCJK-Regular.ttc",
 ]
 
+SERIF_BOLD_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
+    "/usr/share/fonts/noto/NotoSerifCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSerifCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSerifCJK-Bold.ttc",
+    "/system/fonts/NotoSerifCJK-Bold.ttc",
+]
+
+SERIF_REGULAR_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
+    "/system/fonts/NotoSerifCJK-Regular.ttc",
+]
+
 _FACES: dict[str, tuple[str, int]] = {}
+
+
+def _first_existing(candidates: list[str]) -> str | None:
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return None
 
 
 def find_font(extra: list[str] | None = None) -> str:
@@ -87,6 +106,31 @@ def _font(size: int, weight: str):
         return ImageFont.truetype(path, size)
 
 
-def load(size: int, weight: str = "regular"):
-    """Returns a cached face at `size`; `weight` is "regular" or "bold"."""
+@lru_cache(maxsize=512)
+def _serif(size: int, weight: str):
+    from PIL import ImageFont
+
+    if weight == "bold":
+        custom = os.environ.get("VIDEOKIT_SERIF_FONT", "")
+        path = _first_existing(([custom] if custom else []) + SERIF_BOLD_CANDIDATES)
+    else:
+        custom = os.environ.get("VIDEOKIT_SERIF_FONT", "")
+        candidates = ([custom] if custom else []) + SERIF_REGULAR_CANDIDATES
+        path = _first_existing(candidates)
+    if not path:
+        return _font(size, weight)
+    path, index = _face(path)
+    try:
+        return ImageFont.truetype(path, size, index=index)
+    except OSError:
+        return _font(size, weight)
+
+
+def load(size: int, weight: str = "regular", family: str = "sans"):
+    """Returns a cached face at `size`.
+
+    weight: "regular" or "bold"; family: "sans" or "serif" ("display" aliases serif).
+    """
+    if family in ("serif", "display"):
+        return _serif(max(1, int(size)), weight)
     return _font(max(1, int(size)), weight)

@@ -71,6 +71,37 @@ KNOWN_RENDERINGS: dict[str, tuple[str, ...]] = {
 # prose is fine: nobody says "large language model" as three letters in Chinese.
 SPOKEN_IN_CHINESE = {"LLM", "GPU", "CPU", "TPU", "NPU", "API", "SDK", "HTTP", "JSON", "CUDA", "FFMPEG"}
 
+# Ordinary Chinese names that are perfectly natural to speak and read. They never
+# block a board by themselves; `terminology_hints` only nudges when the board is
+# specifically about the Latin brand. `audit_board` hard-blocks only renderings that
+# are unambiguous mistranslations of a brand name the script itself writes in Latin.
+COMMON_CHINESE_NAMES: dict[str, tuple[str, ...]] = {
+    "INTEL": ("英特尔",), "APPLE": ("苹果公司",), "MICROSOFT": ("微软公司", "微软"),
+    "GOOGLE": ("谷歌公司", "谷歌"), "OPENAI": ("开放人工智能",), "DEEPSEEK": ("深度求索",),
+    "TSMC": ("台积电", "台湾积体电路"), "ASML": ("阿斯麦",), "ARM": ("安谋",),
+    "QUALCOMM": ("高通公司",), "SAMSUNG": ("三星电子",), "SONY": ("索尼公司",),
+    "NVIDIA": ("英伟达", "辉达"), "GITHUB": ("代码托管平台",),
+}
+HARD_RENDERINGS: dict[str, tuple[str, ...]] = {
+    "AMD": ("超微半导体", "超威半导体", "先进微设备"),
+    "OPENAI": ("开放人工智能",),
+    "PYTHON": ("蟒蛇语言",),
+    "LINUX": ("林纳克斯",),
+}
+# Applied only when the script explicitly writes the Latin ticker/name itself.
+MIXED_RENDERINGS: dict[str, tuple[str, ...]] = {
+    "AMD": ("超微半导体", "超威半导体"),
+    "NVIDIA": ("辉达",),
+    "ASML": ("阿斯麦",),
+}
+COMMON_CHINESE_NAMES: dict[str, tuple[str, ...]] = {
+    "INTEL": ("英特尔",), "APPLE": ("苹果公司",), "MICROSOFT": ("微软公司", "微软"),
+    "GOOGLE": ("谷歌公司", "谷歌"), "DEEPSEEK": ("深度求索",),
+    "TSMC": ("台积电", "台湾积体电路"), "ASML": ("阿斯麦",), "ARM": ("安谋",),
+    "QUALCOMM": ("高通公司",), "SAMSUNG": ("三星电子",), "SONY": ("索尼公司",),
+    "NVIDIA": ("英伟达", "辉达"), "GITHUB": ("代码托管平台",),
+}
+
 
 class TermError(ValueError):
     """Raised when a proper noun was replaced instead of kept."""
@@ -95,7 +126,7 @@ class LockedTerms:
         self.canonical[key] = term
         self.terms.append(term)
         renderings = KNOWN_RENDERINGS.get(term.upper())
-        if renderings:
+        if renderings and key not in self.forbidden:
             self.forbidden[key] = tuple(renderings)
         return term
 
@@ -216,34 +247,95 @@ def audit_scene(voiceover: str, on_screen: str, keywords: list[str],
         for hit in terms.rewritten(text):
             problems.append(f"{layer}{hit}")
 
-    # Require whole spoken terms, not unrelated substrings locked in a different scene.
-    for canonical in LockedTerms().lock_text(voice):
-        if canonical.upper() in SPOKEN_IN_CHINESE:
-            continue
-        shown = terms.uses(screen, canonical) or any(terms.uses(chip, canonical) for chip in chips)
-        if not shown:
-            problems.append(f"旁白说了「{canonical}」，画面主文案却没有出现它")
+    # Spoken Latin names no longer have to be crammed into the 4-12 character headline:
+    # subtitles are verbatim slices of the narration, so `scrcpy` or `socket` already
+    # appears on screen in the subtitle itself. `latin_headline_hints` reports them as
+    # optional suggestions without rejecting the whole script.
     return problems
+
+
+def terminology_hints(scenes: list[dict]) -> list[str]:
+    """Non-blocking hints for natural Chinese names or spoken Latin not in the title."""
+    hints: list[str] = []
+    latin_in_board: set[str] = set()
+    for scene in scenes:
+        for field in ("voiceover", "on_screen"):
+            for tok in LockedTerms().lock_text(str(scene.get(field) or "")):
+                latin_in_board.add(tok.upper())
+        for chip in scene.get("keywords") or []:
+            for tok in LockedTerms().lock_text(str(chip)):
+                latin_in_board.add(tok.upper())
+    common_by_word = {w: name for name, words in COMMON_CHINESE_NAMES.items() for w in words}
+    for index, scene in enumerate(scenes, start=1):
+        if len(hints) >= 10:
+            break
+        voice = normalise(str(scene.get("voiceover") or ""))
+        screen = normalise(str(scene.get("on_screen") or ""))
+        chips = [normalise(str(w)) for w in (scene.get("keywords") or [])]
+        combined = voice + " " + screen + " " + " ".join(chips)
+        for word, name in common_by_word.items():
+            if word in combined and name in latin_in_board and not any(r in voice for r in HARD_RENDERINGS.get(name, ())):
+                hints.append(f"第 {index} 幕用了「{word}」；若指 {name}，标题或旁白保留 {name} 更统一（不拦截）")
+                break
+        missing = []
+        for canonical in LockedTerms().lock_text(voice):
+            if canonical.upper() in SPOKEN_IN_CHINESE:
+                continue
+            if not (canonical.lower() in screen.lower() or any(canonical.lower() in c.lower() for c in chips)):
+                missing.append(canonical)
+        if missing and len(hints) < 12:
+            hints.append(f"第 {index} 幕提到 {'、'.join(missing[:3])}（字幕已逐字显示，标题可自由发挥）")
+    return hints[:12]
+
+
+def latin_headline_hints(scenes: list[dict]) -> list[str]:
+    """Non-blocking suggestions when a spoken model name could enrich on_screen."""
+    hints: list[str] = []
+    for index, scene in enumerate(scenes, start=1):
+        voice = normalise(str(scene.get("voiceover") or ""))
+        screen = normalise(str(scene.get("on_screen") or ""))
+        chips = [normalise(str(w)) for w in (scene.get("keywords") or [])]
+        missing = []
+        for canonical in LockedTerms().lock_text(voice):
+            if canonical.upper() in SPOKEN_IN_CHINESE:
+                continue
+            if not (canonical.lower() in screen.lower() or any(canonical.lower() in c.lower() for c in chips)):
+                missing.append(canonical)
+        if missing and len(hints) < 12:
+            hints.append(f"第 {index} 幕提到 {'、'.join(missing[:3])}（字幕已逐字显示，若标题讲的就是它可保留原名）")
+    return hints
 
 
 def audit_board(scenes: list[dict], terms: LockedTerms | None = None) -> tuple[LockedTerms, list[str]]:
     """Locks every term in a board, then reports problems in scene order."""
     locked = terms or LockedTerms()
-    # Seed the built-in table, so a script that only ever says 超微半导体 is caught.
-    for name, renderings in KNOWN_RENDERINGS.items():
+    for name, renderings in HARD_RENDERINGS.items():
         key = name.lower()
-        if key not in locked.forbidden:
-            locked.forbidden[key] = tuple(renderings)
-            locked.canonical.setdefault(key, name)
+        locked.forbidden.setdefault(key, tuple(renderings))
+        locked.canonical.setdefault(key, name)
     for scene in scenes:
         locked.lock_text(str(scene.get("voiceover") or ""))
         locked.lock_text(str(scene.get("on_screen") or ""))
         for word in scene.get("keywords") or []:
             locked.lock_text(str(word))
+    # Scene-level enforcement blocks unambiguous mistranslations (HARD_RENDERINGS) plus
+    # any custom glossary the caller explicitly supplied — never ordinary Chinese names
+    # like 台积电/英特尔/大语言模型 just because a Latin token also appeared somewhere.
+    check_terms = LockedTerms()
+    for name, renderings in HARD_RENDERINGS.items():
+        key = name.lower()
+        check_terms.forbidden[key] = tuple(renderings)
+        check_terms.canonical[key] = name
+    if terms is not None:
+        for t in terms.terms:
+            key = t.lower()
+            if key in locked.forbidden:
+                check_terms.forbidden[key] = locked.forbidden[key]
+                check_terms.canonical[key] = locked.canonical.get(key, t)
     problems: list[str] = []
     for index, scene in enumerate(scenes, start=1):
         found = audit_scene(str(scene.get("voiceover") or ""), str(scene.get("on_screen") or ""),
-                            [str(word) for word in (scene.get("keywords") or [])], locked)
+                            [str(word) for word in (scene.get("keywords") or [])], check_terms)
         problems.extend(f"第 {index} 幕：{item}" for item in found)
     return locked, problems
 

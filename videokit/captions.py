@@ -114,8 +114,8 @@ def line_budget(layout, slim: bool = False) -> int:
     """
     from .render.draw import Type  # local import: draw imports this module
 
-    face = Type(layout.pt(0.034 if slim else 0.040))
-    max_width = int(layout.content_width * (0.94 if layout.portrait else 0.74))
+    face = Type(layout.pt(0.054), weight="bold")
+    max_width = int(layout.width * 0.854)-2*layout.px(.0032)
     # The widest common character is roughly one em; measure a dense sample.
     probe = "国国国国国国国国"
     width = face.width(probe) / len(probe)

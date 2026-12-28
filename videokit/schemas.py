@@ -16,7 +16,7 @@ Aspect = Literal["9x16", "16x9"]
 ContentLayout = Literal["statement", "contrast", "list", "quote",
                         "magazine", "card", "immersive", "split", "kinetic",
                         "echo", "banner", "chapter", "press", "glow"]
-Layout = Literal["cover", "closing", "statement", "contrast", "list", "quote", "stat",
+Layout = Literal["canvas", "cover", "closing", "statement", "contrast", "list", "quote", "stat",
                  "photo_full", "photo_split", "photo_plate",
                  "hook", "summary", "magazine", "card", "immersive", "split", "kinetic",
                  "echo", "banner", "chapter", "press", "glow"]
@@ -85,6 +85,8 @@ class Visual(BaseModel):
     key: str = "card"
     labels: list[str] = Field(default_factory=list)
     query: str | None = None
+    license: str | None = None
+    clean: bool = False
     # Photographic plate: a repo-relative image file the assistant chose on the web,
     # where it came from, the subject point the crop must keep, and how it moves.
     file: str | None = None
@@ -96,7 +98,13 @@ class Visual(BaseModel):
     motion: str | None = None
 
 
-class Scene(BaseModel):
+class Artwork(BaseModel):
+    bg: str | list[str] = '#101418'
+    layers: list[dict] | None = None
+    poster: float | None = None
+
+
+class Scene(Artwork):
     id: str = Field(pattern=r"^s\d{2}$")
     layout: Layout = "card"
     voiceover: str = Field(min_length=4, max_length=120)
@@ -111,7 +119,7 @@ class Scene(BaseModel):
 
 class Storyboard(BaseModel):
     title: str
-    scenes: list[Scene] = Field(min_length=3, max_length=MAX_SCENES)
+    scenes: list[Scene] = Field(min_length=3, max_length=90)
     sources_line: str = ""
 
     @field_validator("scenes")
@@ -143,7 +151,7 @@ class Caption(BaseModel):
     text: str
 
 
-class TimelineScene(BaseModel):
+class TimelineScene(Artwork):
     id: str
     layout: Layout
     start: float
@@ -157,6 +165,7 @@ class TimelineScene(BaseModel):
     on_screen: str = ""
     # Photographic plate resolved for this scene; empty for typographic scenes.
     photo: str = ""
+    photo_clean: bool = False
     photo_label: str = ""
     photo_credit: str = ""
     photo_focus: list[float] = Field(default_factory=lambda: [0.5, 0.45])

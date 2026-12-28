@@ -25,6 +25,10 @@ def main(argv: list[str]) -> int:
     for scene in board.scenes:
         visual = scene.visual
         photo = ""
+        if scene.layers:
+            files=[l['file'] for l in scene.layers if 'file' in l]
+            photos+=len(files)
+            photo=f' [{len(scene.layers)} layers; {len(files)} images]'
         if visual.kind == "photo" and visual.file:
             photos += 1
             photo = f" [photo {visual.file}]"

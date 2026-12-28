@@ -242,8 +242,10 @@ def test_prepared_maps_legacy_layout_names():
     evidence = _evidence()
     scenes = _scenes(MIN_SCENES, evidence)
     scenes[1]["layout"] = "points"
+    scenes[1]["keywords"] = ["要点一", "要点二"]
+    scenes[1]["voiceover"] = "这里有两个要点，先讲要点一，再讲要点二。"
     board = prepared.parse_scenes(scenes, evidence)
-    assert board.scenes[1].layout == "card"
+    assert board.scenes[1].layout == "list"
 
 
 def test_prepared_loads_combined_and_split_files(tmp_path):
